@@ -574,7 +574,7 @@ declare
   t text;
 begin
   foreach t in array array[
-    'subscriptions','entitlements','plan_overrides','projects','project_file_versions',
+    'subscriptions','entitlements','plan_overrides','projects',
     'chat_sessions','generation_runs','deployments','custom_domains','sandboxes','figma_frames',
     'mcp_connections','mcp_api_keys','mcp_tool_audit','saved_looks','usage_events'
   ]
@@ -586,6 +586,10 @@ begin
   end loop;
 end;
 $$;
+
+create policy project_file_versions_tenant_isolation on public.project_file_versions for all to authenticated
+  using (exists (select 1 from public.projects p where p.id = project_file_versions.project_id and (p.org_id = public.current_org_id() or public.is_platform_admin())))
+  with check (exists (select 1 from public.projects p where p.id = project_file_versions.project_id and (p.org_id = public.current_org_id() or public.is_platform_admin())));
 
 create policy projects_public_read on public.projects for select to anon using (false);
 create policy project_files_tenant on public.project_files for all to authenticated

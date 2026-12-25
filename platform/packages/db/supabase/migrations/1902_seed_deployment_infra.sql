@@ -1,4 +1,5 @@
--- Seed deployment providers, regions, pools and starter domain/Cloudflare providers.
+-- Seed deployment providers, regions and pools.
+-- Domain/Cloudflare provider seeds live in 2201_seed_domains_cloudflare.sql so they run after 2100/2200 create those tables.
 insert into public.deployment_providers (name, type, api_endpoint, region, supported_types, capacity, status, priority) values
 ('GetLayers Managed (Local)','platform_managed','local://hosting','global','["static","react","nextjs","ssr","node","docker"]'::jsonb,1000,'active',10),
 ('Vercel (user-managed)','user_managed','https://api.vercel.com','global','["static","react","nextjs","ssr"]'::jsonb,500,'active',20),
@@ -9,7 +10,3 @@ insert into public.infrastructure_server_pools (key, name, eligibility, capacity
 ('paid-pool','Paid hosting pool','{"plans":["pro","business","enterprise"]}'::jsonb,200,'global','["pro","business","enterprise"]'::jsonb,'["static","react","nextjs","ssr","node"]'::jsonb,20),
 ('dedicated-pool','Dedicated enterprise pool','{"plans":["enterprise"]}'::jsonb,100,'global','["enterprise"]'::jsonb,'["static","react","nextjs","ssr","node","docker"]'::jsonb,30)
 on conflict (key) do nothing;
-insert into public.domain_registrar_providers (key, name, api_endpoint, supported_tlds, status) values ('namecheap','Namecheap','https://api.namecheap.com','[".com",".net",".org",".in"]'::jsonb,'active'),('cloudflare-registrar','Cloudflare Registrar','https://api.cloudflare.com','[".com",".net",".org",".dev",".io"]'::jsonb,'active'),('porkbun','Porkbun','https://api.porkbun.com','[".com",".net",".org",".io"]'::jsonb,'active') on conflict (key) do nothing;
-insert into public.domain_dns_providers (key, name, api_endpoint, status) values ('cloudflare-dns','Cloudflare DNS','https://api.cloudflare.com','active'),('route53','AWS Route 53','https://route53.amazonaws.com','active'),('generic','Generic DNS','manual://dns','active') on conflict (key) do nothing;
-insert into public.cloudflare_profiles (key, name, description, config) values ('basic-website','Basic website','DNS + proxy + flexible SSL','{"ssl_mode":"flexible","proxy":true}'::jsonb),('secure-application','Secure application','Full strict SSL + managed WAF','{"ssl_mode":"full_strict","proxy":true,"waf":true}'::jsonb),('high-traffic','High-traffic website','Aggressive cache + rate limiting','{"ssl_mode":"full_strict","proxy":true,"cache":"aggressive","rate_limit":true}'::jsonb),('api-service','API service','Proxy off or strict TLS, bypass cache','{"ssl_mode":"full_strict","cache":"bypass"}'::jsonb),('media-heavy','Media-heavy website','Cache media aggressively','{"ssl_mode":"full_strict","cache":"media"}'::jsonb) on conflict (key) do nothing;
-insert into public.domain_security_profiles (key, name, description, config) select key, name, description, config from public.cloudflare_profiles on conflict (key) do nothing;

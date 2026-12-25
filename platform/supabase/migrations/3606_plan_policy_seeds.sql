@@ -91,7 +91,7 @@ insert into public.studio_plan_matrix (plan_key, display_name, alias, agent_acce
 ('starter','Starter',null,'["supervisor","coding","testing","ui_ux","backend","database","code_review","documentation","research","refactor","accessibility","performance"]'::jsonb,false,false,5,0,0,false,false,10,1,true,false,true,'{}'::jsonb),
 ('pro','Pro',null,'["supervisor","coding","testing","ui_ux","backend","database","security_review","code_review","devops","documentation","research","refactor","accessibility","performance"]'::jsonb,true,true,15,10,2,true,true,25,3,true,true,true,'{}'::jsonb),
 ('business','Plus (Business)','plus','["supervisor","coding","testing","ui_ux","backend","database","security_review","code_review","devops","documentation","research","refactor","accessibility","performance"]'::jsonb,true,true,50,30,10,true,true,50,10,true,true,true,'{"mappedFrom":"plus"}'::jsonb),
-('enterprise','Enterprise',null,'["supervisor","coding","testing","ui_ux","backend","database","security_review","code_review","devops","documentation","research","refactor","accessibility","performance"]'::jsonb,true,true,null,null,null,true,true,-1,-1,true,true,true,'{"customLimits":true}'::jsonb)
+('enterprise','Enterprise',null,'["supervisor","coding","testing","ui_ux","backend","database","security_review","code_review","devops","documentation","research","refactor","accessibility","performance"]'::jsonb,true,true,-1,-1,-1,true,true,-1,-1,true,true,true,'{"customLimits":true}'::jsonb)
 on conflict (plan_key) do nothing;
 
 insert into public.feature_flags (key, enabled, description) values

@@ -50,7 +50,7 @@ create table if not exists public.infrastructure_capacity_records (
 );
 create table if not exists public.infrastructure_health_events (
   id uuid primary key default gen_random_uuid(),
-  server_id uuid, status text not null, detail text, created_at timestamptz not null default now(),
+  server_id uuid, status text not null, detail text,
   created_at timestamptz not null default now()
 );
 create table if not exists public.deployment_targets (

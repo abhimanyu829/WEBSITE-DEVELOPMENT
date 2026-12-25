@@ -30,7 +30,7 @@ declare
   t text;
 begin
   foreach t in array array[
-    'subscriptions','entitlements','plan_overrides','projects','project_file_versions',
+    'subscriptions','entitlements','plan_overrides','projects',
     'chat_sessions','generation_runs','deployments','custom_domains','sandboxes','figma_frames',
     'mcp_connections','mcp_api_keys','mcp_tool_audit','saved_looks','usage_events'
   ]
@@ -43,6 +43,10 @@ begin
   end loop;
 end;
 $$;
+
+drop policy if exists rls_v2_project_file_versions_select on public.project_file_versions;
+create policy rls_v2_project_file_versions_select on public.project_file_versions for select to authenticated
+  using (exists (select 1 from public.projects p where p.id = project_file_versions.project_id and (p.org_id = public.current_org_id() or public.is_platform_admin())));
 
 -- 2. Member-managed project rows: members can create/edit/archive their own
 --    workspace projects, but a row can never be moved to another workspace.
