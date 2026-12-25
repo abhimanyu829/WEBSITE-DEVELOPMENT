@@ -1,0 +1,1014 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  Clock,
+  Code2,
+  ExternalLink,
+  Eye,
+  FileText,
+  Globe,
+  History,
+  Info,
+  Link2,
+  Loader2,
+  MessageSquare,
+  Monitor,
+  Rocket,
+  RotateCw,
+  Send,
+  Smartphone,
+  Sparkles,
+  Tablet,
+  TriangleAlert,
+  Undo2,
+  X,
+} from "lucide-react";
+import { formatRelativeTime } from "@getlayers/ui";
+import type { ChangedFileLike, EntitlementRow } from "@getlayers/shared";
+import { CopyButton } from "@/components/CopyButton";
+import { LogoMark } from "@/components/Logo";
+
+interface StudioFile {
+  path: string;
+  content: string;
+  version: number;
+  updated_at: string;
+}
+
+interface StudioMessage {
+  id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  created_at: string;
+  run_id: string | null;
+  model_config_id: string | null;
+  tool_calls: Record<string, unknown>[] | null;
+  pending?: boolean;
+}
+
+interface StudioModel {
+  id: string;
+  displayName: string;
+  provider: string;
+  modelId: string;
+  description: string;
+  maxTokens: number;
+  rateLimitPerMinute: number;
+  isDefault: boolean;
+}
+
+interface StudioDeployment {
+  id: string;
+  status: string;
+  provider: string;
+  url: string | null;
+  logs: string | null;
+  created_at: string;
+  finished_at: string | null;
+}
+
+interface StudioProject {
+  id: string;
+  name: string;
+  slug: string;
+  status: string;
+  deployed_url: string | null;
+  current_deployment_id: string | null;
+  template_id: string | null;
+  updated_at: string;
+}
+
+interface EditorPayload {
+  project: StudioProject;
+  files: StudioFile[];
+  messages: StudioMessage[];
+  sessionId: string;
+  deployments: StudioDeployment[];
+  models: StudioModel[];
+  entitlements: EntitlementRow[];
+  flags: Record<string, boolean>;
+  org: { id: string; plan: string };
+  appUrl: string;
+}
+
+interface FileVersion {
+  id: string;
+  path: string;
+  version: number;
+  content: string;
+  created_by_ai: boolean;
+  created_at: string;
+}
+
+type Device = "desktop" | "tablet" | "mobile";
+type MobileTab = "chat" | "preview" | "code";
+type Banner = { tone: "info" | "success" | "error" | "warn"; text: string } | null;
+
+function newKey(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  return `edit-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function messageChanges(message: StudioMessage): { path: string; summary: string }[] {
+  if (!message.tool_calls?.length) return [];
+  const out: { path: string; summary: string }[] = [];
+  for (const call of message.tool_calls) {
+    const summary = call.summary;
+    if (Array.isArray(summary)) {
+      for (const item of summary) {
+        if (item && typeof item === "object" && "path" in item) {
+          out.push({ path: String((item as { path: unknown }).path), summary: String((item as { summary?: unknown }).summary ?? "Updated") });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+export function StudioWorkspace({ projectId }: { projectId: string }) {
+  const router = useRouter();
+  const [payload, setPayload] = useState<EditorPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [files, setFiles] = useState<StudioFile[]>([]);
+  const [messages, setMessages] = useState<StudioMessage[]>([]);
+  const [deployments, setDeployments] = useState<StudioDeployment[]>([]);
+  const [project, setProject] = useState<StudioProject | null>(null);
+  const [models, setModels] = useState<StudioModel[]>([]);
+  const [entitlements, setEntitlements] = useState<EntitlementRow[]>([]);
+  const [selectedModelId, setSelectedModelId] = useState("");
+  const [input, setInput] = useState("");
+  const [sending, setSending] = useState(false);
+  const [banner, setBanner] = useState<Banner>(null);
+  const [activeFile, setActiveFile] = useState("index.html");
+  const [changedPaths, setChangedPaths] = useState<string[]>([]);
+  const [versions, setVersions] = useState<FileVersion[]>([]);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [device, setDevice] = useState<Device>("desktop");
+  const [previewKey, setPreviewKey] = useState(0);
+  const [mobileTab, setMobileTab] = useState<MobileTab>("preview");
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [publishProvider, setPublishProvider] = useState<"local" | "vercel">("local");
+  const [publishing, setPublishing] = useState(false);
+  const [deployResult, setDeployResult] = useState<StudioDeployment | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [rollbackBusy, setRollbackBusy] = useState<string | null>(null);
+  const [openingPreview, setOpeningPreview] = useState(false);
+  const [feedback, setFeedback] = useState<Record<string, "good" | "bad">>({});
+  const [feedbackBusy, setFeedbackBusy] = useState<string | null>(null);
+  const [lastRun, setLastRun] = useState<{ tokensIn: number; tokensOut: number; cost: number; model: string } | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const applyPayload = useCallback((data: EditorPayload) => {
+    setPayload(data);
+    setFiles(data.files);
+    setMessages(data.messages);
+    setDeployments(data.deployments);
+    setProject(data.project);
+    setModels(data.models);
+    setEntitlements(data.entitlements);
+    setSelectedModelId((current) => {
+      if (current && data.models.some((m) => m.id === current)) return current;
+      return (data.models.find((m) => m.isDefault) ?? data.models[0])?.id ?? "";
+    });
+    setActiveFile((current) => (data.files.some((f) => f.path === current) ? current : data.files[0]?.path ?? "index.html"));
+  }, []);
+
+  const loadProject = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const response = await fetch(`/api/projects/${projectId}`, { cache: "no-store" });
+      const json = await response.json().catch(() => ({}));
+      if (response.status === 401) {
+        router.push(`/sign-in?redirect_url=${encodeURIComponent(`/studio/${projectId}`)}`);
+        return;
+      }
+      if (!response.ok) {
+        setLoadError(json?.error?.message ?? "Could not load this project.");
+        setLoading(false);
+        return;
+      }
+      applyPayload(json.data as EditorPayload);
+      setLoading(false);
+    } catch {
+      setLoadError("Network error while loading the project.");
+      setLoading(false);
+    }
+  }, [applyPayload, projectId, router]);
+
+  useEffect(() => {
+    void loadProject();
+  }, [loadProject]);
+
+  useEffect(() => {
+    const el = chatScrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages, sending]);
+
+  useEffect(() => {
+    if (!banner || banner.tone === "error") return;
+    const timer = window.setTimeout(() => setBanner(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [banner]);
+
+  // Load version history for the selected file.
+  useEffect(() => {
+    if (!payload) return;
+    let cancelled = false;
+    setVersionsLoading(true);
+    fetch(`/api/projects/${projectId}/files/restore?path=${encodeURIComponent(activeFile)}`, { cache: "no-store" })
+      .then((response) => response.json())
+      .then((json) => {
+        if (cancelled) return;
+        setVersions((json?.data?.versions ?? []) as FileVersion[]);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setVersionsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeFile, payload, projectId, files]);
+
+  const activeFileData = files.find((file) => file.path === activeFile) ?? files[0];
+  const previewHtml = useMemo(() => {
+    const index = files.find((file) => file.path === "index.html");
+    return (
+      index?.content ??
+      '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Preview</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080808;color:#eee;font-family:system-ui,sans-serif}p{color:#999}</style></head><body><main style="text-align:center"><h1>No index.html yet</h1><p>Ask the Studio to create one, or restore a previous version.</p></main></body></html>'
+    );
+  }, [files]);
+
+  const aiEditEntitlement = entitlements.find((item) => item.feature === "ai_edits");
+  const selectedModel = models.find((model) => model.id === selectedModelId) ?? models[0];
+  const remainingEdits = aiEditEntitlement ? Math.max(0, aiEditEntitlement.limit_value - aiEditEntitlement.used_value) : null;
+
+  const sections = useMemo(() => {
+    const index = files.find((f) => f.path === "index.html")?.content ?? "";
+    const found = [...index.matchAll(/data-section="([^"]+)"/g)].map((match) => match[1]!).filter((v, i, a) => a.indexOf(v) === i);
+    return found;
+  }, [files]);
+
+  const suggestions = useMemo(() => {
+    const list = ["Make the accent emerald green", "Change the background to a warm off-white", "Use a serif font", "Change the headline to Built for what's next."];
+    const hideable = sections.find((section) => section !== "hero") ?? sections[0];
+    if (hideable) list.splice(3, 0, `Hide the ${hideable} section`);
+    return list.slice(0, 5);
+  }, [sections]);
+
+  async function sendPrompt(override?: string) {
+    const prompt = (override ?? input).trim();
+    if (prompt.length < 2 || sending) return;
+    if (!payload) return;
+    setSending(true);
+    setBanner(null);
+    const tempId = `temp-user-${Date.now()}`;
+    setMessages((prev) => [
+      ...prev,
+      { id: tempId, role: "user", content: prompt, created_at: new Date().toISOString(), run_id: null, model_config_id: selectedModelId || null, tool_calls: null, pending: true },
+    ]);
+    if (!override) setInput("");
+    try {
+      const response = await fetch(`/api/projects/${projectId}/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt, ...(selectedModelId ? { modelConfigId: selectedModelId } : {}), idempotencyKey: newKey() }),
+      });
+      const json = await response.json().catch(() => ({}));
+      if (response.status === 401) {
+        router.push(`/sign-in?redirect_url=${encodeURIComponent(`/studio/${projectId}`)}`);
+        return;
+      }
+      if (!response.ok) {
+        const message: string = json?.error?.message ?? "The edit could not be completed.";
+        setBanner({ tone: "error", text: message });
+        // Refresh so the conversation shows the persisted user turn and any assistant error.
+        await loadProject();
+        return;
+      }
+      const data = json.data;
+      const changed: ChangedFileLike[] = data.changed ?? [];
+      const changedPathsNow = changed.map((item) => item.path);
+      setMessages((prev) => {
+        const withoutTemp = prev.filter((message) => message.id !== tempId);
+        return [...withoutTemp, data.userMessage as StudioMessage, data.assistantMessage as StudioMessage];
+      });
+      setFiles(data.files as StudioFile[]);
+      setProject(data.project as StudioProject);
+      setLastRun({
+        tokensIn: Number(data.run?.token_input ?? 0),
+        tokensOut: Number(data.run?.token_output ?? 0),
+        cost: Number(data.run?.cost_estimate ?? 0),
+        model: data.model?.display_name ?? "AI model",
+      });
+      if (changedPathsNow.length > 0) {
+        setChangedPaths((prev) => Array.from(new Set([...prev, ...changedPathsNow])));
+        setEntitlements((prev) =>
+          prev.map((item) => (item.feature === "ai_edits" ? { ...item, used_value: item.used_value + (data.idempotent ? 0 : 1) } : item)),
+        );
+        setPreviewKey((key) => key + 1);
+        setBanner({
+          tone: "success",
+          text: `${changed.length} file${changed.length === 1 ? "" : "s"} updated — ${changed.map((c) => c.path).join(", ")}. Preview refreshed.`,
+        });
+      } else {
+        setBanner({ tone: "info", text: "The model replied without changing files. Read its suggestion in the chat." });
+      }
+    } catch {
+      setBanner({ tone: "error", text: "Network error while applying the edit. Your project was not changed by this request." });
+      await loadProject();
+    } finally {
+      setSending(false);
+      textareaRef.current?.focus();
+    }
+  }
+
+  async function sendFeedback(runId: string, rating: "good" | "bad") {
+    if (feedbackBusy) return;
+    setFeedbackBusy(runId);
+    try {
+      const response = await fetch(`/api/projects/${projectId}/feedback`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ runId, rating }) });
+      const json = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setBanner({ tone: "error", text: json?.error?.message ?? "Could not save feedback." });
+        return;
+      }
+      setFeedback((prev) => ({ ...prev, [runId]: rating }));
+      setBanner({ tone: "success", text: rating === "good" ? "Thanks — feedback recorded for model quality tuning." : "Thanks — feedback recorded. Try a more specific prompt or another admin-approved model." });
+    } catch {
+      setBanner({ tone: "error", text: "Network error while saving feedback." });
+    } finally {
+      setFeedbackBusy(null);
+    }
+  }
+
+  async function openSignedPreview() {
+    if (openingPreview) return;
+    setOpeningPreview(true);
+    try {
+      const response = await fetch(`/api/projects/${projectId}/preview-url`, { method: "POST" });
+      const json = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setBanner({ tone: "error", text: json?.error?.message ?? "Could not create a preview link." });
+        return;
+      }
+      window.open(json.data.url, "_blank", "noopener,noreferrer");
+    } catch {
+      setBanner({ tone: "error", text: "Network error while opening the signed preview." });
+    } finally {
+      setOpeningPreview(false);
+    }
+  }
+
+  async function publish() {
+    if (publishing) return;
+    setPublishing(true);
+    setBanner(null);
+    try {
+      const response = await fetch(`/api/projects/${projectId}/deploy`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: publishProvider, idempotencyKey: newKey() }),
+      });
+      const json = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setBanner({ tone: "error", text: json?.error?.message ?? "Deployment failed." });
+        setPublishOpen(false);
+        // Reload deployment history to surface any failed record.
+        const refreshed = await fetch(`/api/projects/${projectId}`, { cache: "no-store" }).then((r) => r.json()).catch(() => null);
+        if (refreshed?.data?.deployments) setDeployments(refreshed.data.deployments);
+        return;
+      }
+      const deployment = json.data.deployment as StudioDeployment;
+      setDeployments((prev) => [deployment, ...prev.filter((item) => item.id !== deployment.id)]);
+      setProject(json.data.project as StudioProject);
+      setPublishOpen(false);
+      setDeployResult(deployment);
+      setBanner({ tone: "success", text: deployment.url ? `Published to ${deployment.url}` : "Your site is live." });
+    } catch {
+      setBanner({ tone: "error", text: "Network error during deployment. Check your connection and try again." });
+      setPublishOpen(false);
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  async function rollback(deploymentId: string) {
+    setRollbackBusy(deploymentId);
+    setBanner(null);
+    try {
+      const response = await fetch(`/api/projects/${projectId}/rollback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deploymentId }),
+      });
+      const json = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setBanner({ tone: "error", text: json?.error?.message ?? "Could not promote that deployment." });
+        return;
+      }
+      const updatedProject = json.data.project as StudioProject;
+      setProject(updatedProject);
+      setBanner({ tone: "success", text: "Deployment promoted to live. Visitors now receive this snapshot." });
+    } catch {
+      setBanner({ tone: "error", text: "Network error while promoting the deployment." });
+    } finally {
+      setRollbackBusy(null);
+    }
+  }
+
+  async function restoreVersion(versionId: string) {
+    setRestoringId(versionId);
+    setBanner(null);
+    try {
+      const response = await fetch(`/api/projects/${projectId}/files/restore`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ versionId }),
+      });
+      const json = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setBanner({ tone: "error", text: json?.error?.message ?? "Could not restore that version." });
+        return;
+      }
+      setFiles(json.data.files as StudioFile[]);
+      setPreviewKey((key) => key + 1);
+      setChangedPaths((prev) => Array.from(new Set([...prev, json.data.restored.path])));
+      setBanner({ tone: "success", text: `Restored ${json.data.restored.path} to a new version. The previous history is still kept.` });
+      setPayload((prev) => (prev ? { ...prev, files: json.data.files } : prev));
+    } catch {
+      setBanner({ tone: "error", text: "Network error while restoring the file version." });
+    } finally {
+      setRestoringId(null);
+    }
+  }
+
+  if (loading && !payload) {
+    return (
+      <div className="studio-root">
+        <div className="studio-loading">
+          <span className="logo-btn" style={{ cursor: "default" }}>
+            <LogoMark size={24} />
+          </span>
+          <div className="spinner lg" />
+          <div>
+            <strong style={{ fontWeight: 500 }}>Opening your Studio…</strong>
+            <p className="muted" style={{ margin: "6px 0 0", fontSize: 13 }}>Loading files, model access and deployment history.</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError || !payload || !project) {
+    return (
+      <div className="studio-root">
+        <div className="studio-loading">
+          <span className="badge danger" style={{ height: 34, padding: "0 14px" }}>
+            <TriangleAlert size={14} /> Studio unavailable
+          </span>
+          <h1 style={{ margin: 0, fontSize: 34, fontWeight: 400, letterSpacing: "-0.04em" }}>We couldn&apos;t open this project.</h1>
+          <p className="muted" style={{ margin: 0, maxWidth: 460 }}>{loadError ?? "The project may have been removed or belongs to another workspace."}</p>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
+            <button type="button" className="btn btn-primary" onClick={() => void loadProject()}>
+              <RotateCw size={15} /> Try again
+            </button>
+            <Link href="/dashboard" className="btn btn-ghost">
+              Back to dashboard
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const deployedUrl = project.deployed_url;
+  const isPublished = Boolean(deployedUrl);
+  const publishOptionCount = deployments.filter((d) => d.status === "ready").length;
+
+  return (
+    <div className="studio-root">
+      <header className="studio-topbar">
+        <div className="studio-topbar-left">
+          <Link href="/dashboard" className="logo-btn" style={{ width: 40, height: 40, flexBasis: 40, borderRadius: 12 }} aria-label="Back to dashboard">
+            <ArrowLeft size={17} />
+          </Link>
+          <span className="logo-box" style={{ width: 36, height: 36, borderRadius: 11, border: "1px solid var(--border)", background: "linear-gradient(180deg,#171717,#0c0c0c)", display: "grid", placeItems: "center", flex: "0 0 36px" }}>
+            <LogoMark size={19} />
+          </span>
+          <div className="studio-project-name">
+            <strong>{project.name}</strong>
+            <span>
+              {project.status.replace("_", " ")} · saved {formatRelativeTime(project.updated_at)} · {payload.org.plan} plan
+            </span>
+          </div>
+        </div>
+        <div className="studio-topbar-right">
+          <span className="badge studio-hide-sm" title="Model access is controlled by the workspace admin">
+            <Sparkles size={12} /> {models.length} model{models.length === 1 ? "" : "s"} allowed
+          </span>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setHistoryOpen(true)} disabled={deployments.length === 0 && !isPublished}>
+            <History size={14} /> <span className="studio-hide-sm">Deployments</span> {deployments.length > 0 ? `(${deployments.length})` : ""}
+          </button>
+          <button type="button" className="btn btn-ghost btn-sm studio-hide-sm" onClick={() => void openSignedPreview()} disabled={openingPreview}>
+            {openingPreview ? <Loader2 size={14} className="spin" /> : <Eye size={14} />} Preview
+          </button>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setPublishOpen(true)}>
+            <Rocket size={14} /> {isPublished ? "Republish" : "Publish"}
+          </button>
+        </div>
+      </header>
+
+      <div className="studio-mobile-tabs" role="tablist" aria-label="Studio panes">
+        {([
+          ["chat", "Chat", MessageSquare],
+          ["preview", "Preview", Eye],
+          ["code", "Code", Code2],
+        ] as const).map(([id, label, Icon]) => (
+          <button key={id} type="button" role="tab" aria-selected={mobileTab === id} className={`chip ${mobileTab === id ? "active" : ""}`} onClick={() => setMobileTab(id)}>
+            <Icon size={13} /> {label}
+          </button>
+        ))}
+      </div>
+
+      <div className="studio-grid" data-mobile={mobileTab}>
+        {/* ---------------------------------------------------------------- CHAT */}
+        <section className="studio-pane studio-chat" aria-label="AI editing chat">
+          <div className="studio-pane-head">
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <Sparkles size={15} />
+              <strong>Studio chat</strong>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              {lastRun && (
+                <span className="badge" title={`${lastRun.model} · last run tokens and estimated cost`}>
+                  {lastRun.tokensIn + lastRun.tokensOut} tok · ₹{lastRun.cost.toFixed(4)}
+                </span>
+              )}
+              <span className="badge">
+                {remainingEdits === null ? "Unlimited" : `${remainingEdits} edit${remainingEdits === 1 ? "" : "s"} left`}
+              </span>
+            </div>
+          </div>
+
+          {banner && (
+            <div className={`studio-banner ${banner.tone === "info" ? "" : banner.tone}`} role="status" style={{ marginTop: 12 }}>
+              {banner.tone === "error" ? <TriangleAlert size={14} style={{ flex: "0 0 auto", marginTop: 1 }} /> : banner.tone === "success" ? <CheckCircle2 size={14} style={{ flex: "0 0 auto", marginTop: 1 }} /> : <Info size={14} style={{ flex: "0 0 auto", marginTop: 1 }} />}
+              <span style={{ flex: 1 }}>{banner.text}</span>
+              <button type="button" onClick={() => setBanner(null)} aria-label="Dismiss message" style={{ background: "none", border: 0, color: "inherit", padding: 0, display: "grid", placeItems: "center" }}>
+                <X size={13} />
+              </button>
+            </div>
+          )}
+
+          {!payload.flags.deployments && (
+            <div className="studio-banner warn" style={{ marginTop: 12 }}>
+              <TriangleAlert size={14} /> Publishing is temporarily disabled by the platform admin.
+            </div>
+          )}
+
+          <div className="chat-scroll" ref={chatScrollRef}>
+            {messages.map((message) => {
+              const changes = messageChanges(message);
+              const isUser = message.role === "user";
+              return (
+                <div key={message.id} className={`chat-msg ${isUser ? "user" : message.role === "system" ? "system" : "assistant"}`}>
+                  {!isUser && (
+                    <span className="msg-avatar" aria-hidden="true">
+                      <Sparkles size={13} />
+                    </span>
+                  )}
+                  <div className="msg-bubble" style={message.pending ? { opacity: 0.7 } : undefined}>
+                    {message.content}
+                    {changes.length > 0 && (
+                      <div className="msg-meta">
+                        {changes.map((change) => (
+                          <span key={`${message.id}-${change.path}`} className="msg-file-chip" title={change.summary}>
+                            <FileText size={11} /> {change.path}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {!isUser && message.role === "assistant" && message.run_id && !message.pending && (
+                      <div className="msg-meta">
+                        <button
+                          type="button"
+                          className="suggestion-chip"
+                          style={{ height: 26, opacity: feedback[message.run_id] && feedback[message.run_id] !== "good" ? 0.5 : 1 }}
+                          disabled={feedbackBusy === message.run_id}
+                          onClick={() => void sendFeedback(message.run_id as string, "good")}
+                        >
+                          {feedback[message.run_id] === "good" ? "✓ Good edit" : "Good edit"}
+                        </button>
+                        <button
+                          type="button"
+                          className="suggestion-chip"
+                          style={{ height: 26, opacity: feedback[message.run_id] && feedback[message.run_id] !== "bad" ? 0.5 : 1 }}
+                          disabled={feedbackBusy === message.run_id}
+                          onClick={() => void sendFeedback(message.run_id as string, "bad")}
+                        >
+                          {feedback[message.run_id] === "bad" ? "✓ Not quite" : "Not quite"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {sending && (
+              <div className="chat-msg assistant">
+                <span className="msg-avatar" aria-hidden="true">
+                  <Sparkles size={13} />
+                </span>
+                <div className="msg-bubble">
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+                    <span className="typing-dots" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                    Applying your edit, versioning files and verifying the preview…
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {!sending && messages.length <= 2 && (
+            <div className="chat-suggestions">
+              {suggestions.map((suggestion) => (
+                <button key={suggestion} type="button" className="suggestion-chip" onClick={() => void sendPrompt(suggestion)}>
+                  {suggestion}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {models.length === 0 && (
+            <div className="studio-banner warn">
+              <TriangleAlert size={14} /> No AI model is enabled for your plan. Ask the platform admin to enable one.
+            </div>
+          )}
+
+          <div className="chat-composer">
+            <textarea
+              ref={textareaRef}
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              onKeyDown={(event) => {
+                if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                  event.preventDefault();
+                  void sendPrompt();
+                }
+              }}
+              placeholder="Describe what to change — colours, copy, headline, button text, type style, or a section to hide…"
+              rows={3}
+              maxLength={8000}
+              aria-label="Prompt for the Studio"
+              disabled={sending}
+            />
+            <div className="composer-bar">
+              <select
+                className="select"
+                value={selectedModelId}
+                onChange={(event) => setSelectedModelId(event.target.value)}
+                aria-label="AI model"
+                disabled={sending || models.length === 0}
+                title={selectedModel?.description}
+              >
+                {models.map((model) => (
+                  <option key={model.id} value={model.id}>
+                    {model.displayName}
+                  </option>
+                ))}
+              </select>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span className="faint studio-hide-sm" style={{ fontSize: 11 }}>⌘/Ctrl + ↵</span>
+                <button type="button" className="send-btn" onClick={() => void sendPrompt()} disabled={sending || input.trim().length < 2 || models.length === 0} aria-label="Send prompt">
+                  {sending ? <Loader2 size={16} className="spin" /> : <Send size={16} />}
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ------------------------------------------------------------- PREVIEW */}
+        <section className="studio-pane studio-preview" aria-label="Live preview">
+          <div className="preview-toolbar">
+            <div className="preview-toolbar-group">
+              <div className="seg" role="group" aria-label="Preview width">
+                <button type="button" className={device === "desktop" ? "active" : ""} onClick={() => setDevice("desktop")} aria-label="Desktop preview" title="Desktop">
+                  <Monitor size={15} />
+                </button>
+                <button type="button" className={device === "tablet" ? "active" : ""} onClick={() => setDevice("tablet")} aria-label="Tablet preview" title="Tablet">
+                  <Tablet size={15} />
+                </button>
+                <button type="button" className={device === "mobile" ? "active" : ""} onClick={() => setDevice("mobile")} aria-label="Mobile preview" title="Mobile">
+                  <Smartphone size={15} />
+                </button>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPreviewKey((key) => key + 1)}>
+                <RotateCw size={13} /> <span className="studio-hide-sm">Refresh</span>
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => void openSignedPreview()} disabled={openingPreview}>
+                <ExternalLink size={13} /> <span className="studio-hide-sm">Open signed preview</span>
+              </button>
+            </div>
+            <div className="preview-toolbar-group">
+              {isPublished && deployedUrl && (
+                <a href={deployedUrl} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
+                  <Globe size={13} /> <span className="studio-hide-sm">Live site</span>
+                </a>
+              )}
+              <span className="badge success">
+                <span className="dot" /> Preview live
+              </span>
+            </div>
+          </div>
+          <div className="preview-stage">
+            <div className={`preview-frame ${device}`}>
+              <iframe
+                key={`${previewKey}-${device}`}
+                title="Project preview"
+                srcDoc={previewHtml}
+                sandbox="allow-scripts allow-forms allow-popups allow-modals"
+              />
+            </div>
+          </div>
+          <div className="preview-note">
+            <Info size={12} />
+            <span>
+              Generated scripts run in an opaque-origin iframe — they cannot access platform cookies, storage or signed-in APIs. Last published:{" "}
+              {deployments.find((d) => d.id === project.current_deployment_id)?.created_at ? formatRelativeTime(deployments.find((d) => d.id === project.current_deployment_id)?.created_at) : "not yet"}.
+            </span>
+          </div>
+        </section>
+
+        {/* ---------------------------------------------------------------- CODE */}
+        <aside className="studio-pane studio-code" aria-label="Files and version history">
+          <div className="studio-pane-head">
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <Code2 size={15} />
+              <strong>Files</strong>
+            </div>
+            <span className="badge">{files.length} file{files.length === 1 ? "" : "s"}</span>
+          </div>
+          <div className="code-scroll">
+            <div>
+              <div className="file-pills" role="tablist" aria-label="Project files">
+                {files.map((file) => (
+                  <button key={file.path} type="button" role="tab" aria-selected={file.path === activeFile} className={`file-pill ${file.path === activeFile ? "active" : ""}`} onClick={() => setActiveFile(file.path)}>
+                    {changedPaths.includes(file.path) && <span className="changed-dot" title="Changed in this session" />}
+                    {file.path}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "12px 2px 8px" }}>
+                <span className="faint" style={{ fontSize: 11.5 }}>
+                  {activeFileData ? `v${activeFileData.version} · ${(activeFileData.content.length / 1024).toFixed(1)} KB · read-only` : "No file selected"}
+                </span>
+              </div>
+              <pre className="code-view" tabIndex={0} aria-label="Read-only file content">{activeFileData?.content ?? "Select a file to inspect its content."}</pre>
+            </div>
+
+            <div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                <strong style={{ fontSize: 12.5, fontWeight: 500, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <History size={13} /> Version history
+                </strong>
+                <span className="faint" style={{ fontSize: 11 }}>latest {versions.length}</span>
+              </div>
+              {versionsLoading ? (
+                <div className="faint" style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 7 }}>
+                  <Loader2 size={12} className="spin" /> Loading versions…
+                </div>
+              ) : versions.length === 0 ? (
+                <p className="faint" style={{ fontSize: 12 }}>No saved versions yet. Versions appear after an AI edit or restore.</p>
+              ) : (
+                <div className="version-list">
+                  {versions.slice(0, 8).map((version) => {
+                    const isCurrent = version.version === activeFileData?.version;
+                    return (
+                      <div key={version.id} className="version-row">
+                        <div className="v-meta">
+                          <b>
+                            v{version.version} · {version.created_by_ai ? "AI edit" : "Manual"}
+                            {isCurrent ? " · current" : ""}
+                          </b>
+                          <span>
+                            <Clock size={10} style={{ display: "inline", marginRight: 3 }} />
+                            {formatRelativeTime(version.created_at)} · {(version.content.length / 1024).toFixed(1)} KB
+                          </span>
+                        </div>
+                        {!isCurrent && (
+                          <button type="button" className="btn btn-ghost btn-sm" style={{ height: 30, padding: "0 10px", fontSize: 11.5 }} onClick={() => void restoreVersion(version.id)} disabled={restoringId === version.id}>
+                            {restoringId === version.id ? <Loader2 size={12} className="spin" /> : <Undo2 size={12} />}
+                            Restore
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      {/* ------------------------------------------------------------- PUBLISH MODAL */}
+      {publishOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Publish project" onClick={() => (publishing ? null : setPublishOpen(false))}>
+          <div className="modal" onClick={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <h3>{isPublished ? "Publish a new version" : "Publish your site"}</h3>
+                <p>We verify your files, capture an immutable snapshot and make it live. Your current deployment stays live until the new one is ready.</p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-icon" aria-label="Close publish dialog" onClick={() => setPublishOpen(false)} disabled={publishing}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="field">
+                <label htmlFor="deploy-provider">Hosting provider</label>
+                <select id="deploy-provider" className="select" value={publishProvider} onChange={(event) => setPublishProvider(event.target.value as "local" | "vercel")} disabled={publishing}>
+                  <option value="local">ABHIBHIDEVELOPER Hosting · CSP-sandboxed, instant, rollback-ready</option>
+                  <option value="vercel">Vercel · static deployment API (needs VERCEL_TOKEN)</option>
+                </select>
+                <span className="hint">The provider can be changed per deployment by the workspace admin. Vercel returns an external HTTPS URL; ABHIBHIDEVELOPER Hosting serves the snapshot at /sites/&lt;projectId&gt;.</span>
+              </div>
+              <dl className="kv">
+                <dt>Project</dt>
+                <dd>{project.name}</dd>
+                <dt>Files in snapshot</dt>
+                <dd>{files.length} · {files.find((f) => f.path === "index.html")?.content.length ? `${(files.find((f) => f.path === "index.html")!.content.length / 1024).toFixed(1)} KB index.html` : "index.html missing"}</dd>
+                <dt>Entitlement</dt>
+                <dd>{entitlements.find((e) => e.feature === "deployments") ? `${entitlements.find((e) => e.feature === "deployments")!.used_value} of ${entitlements.find((e) => e.feature === "deployments")!.limit_value} used this month` : "deployments"}</dd>
+                <dt>Previous deployments</dt>
+                <dd>{publishOptionCount} ready snapshot{publishOptionCount === 1 ? "" : "s"} kept in history</dd>
+              </dl>
+              <div className="alert info">
+                <Info size={15} style={{ flex: "0 0 auto", marginTop: 2 }} />
+                <span>Published pages are served with a strict CSP sandbox and <code>connect-src &apos;none&apos;</code>, so generated scripts cannot call signed-in platform APIs.</span>
+              </div>
+            </div>
+            <div className="modal-foot">
+              <button type="button" className="btn btn-ghost" onClick={() => setPublishOpen(false)} disabled={publishing}>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-primary" onClick={() => void publish()} disabled={publishing || !payload.flags.deployments}>
+                {publishing ? <Loader2 size={16} className="spin" /> : <Rocket size={16} />}
+                {publishing ? "Building & publishing…" : isPublished ? "Publish new version" : "Publish to the internet"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deployResult && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Site published" onClick={() => setDeployResult(null)}>
+          <div className="modal" onClick={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <span className="badge success" style={{ marginBottom: 12 }}>
+                  <Check size={12} /> Deployment ready
+                </span>
+                <h3>Your site is live.</h3>
+                <p>Share the URL below or connect a custom domain from the dashboard.</p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-icon" aria-label="Close" onClick={() => setDeployResult(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <div style={{ display: "flex", gap: 8, alignItems: "center", padding: 12, borderRadius: 14, border: "1px solid var(--border)", background: "rgba(255,255,255,.035)" }}>
+                <Link2 size={15} style={{ flex: "0 0 auto", color: "var(--muted)" }} />
+                <span className="mono" style={{ flex: 1, minWidth: 0, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{deployResult.url}</span>
+                {deployResult.url && <CopyButton text={deployResult.url} label="Copy" />}
+              </div>
+              <dl className="kv">
+                <dt>Deployment ID</dt>
+                <dd className="mono" style={{ fontSize: 12 }}>{deployResult.id}</dd>
+                <dt>Provider</dt>
+                <dd>{deployResult.provider}</dd>
+                <dt>Status</dt>
+                <dd>{deployResult.status}</dd>
+                <dt>Custom domain</dt>
+                <dd>
+                  <Link href="/dashboard/domains" style={{ textDecoration: "underline" }}>Connect a domain →</Link>
+                </dd>
+              </dl>
+              {deployResult.logs && (
+                <div className="code-block" style={{ marginBottom: 0 }}>
+                  <div className="code-block-head">
+                    <span>deploy.log</span>
+                    <CopyButton text={deployResult.logs} label="Copy log" />
+                  </div>
+                  <pre>{deployResult.logs}</pre>
+                </div>
+              )}
+            </div>
+            <div className="modal-foot">
+              <button type="button" className="btn btn-ghost" onClick={() => setDeployResult(null)}>
+                Keep editing
+              </button>
+              {deployResult.url && (
+                <a href={deployResult.url} target="_blank" rel="noreferrer" className="btn btn-primary">
+                  <ExternalLink size={15} /> Open live site
+                </a>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {historyOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Deployment history" onClick={() => setHistoryOpen(false)}>
+          <div className="modal wide" onClick={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <h3>Deployments</h3>
+                <p>Every publish is an immutable snapshot. Promote any ready deployment to make it the live version — that is instant rollback.</p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-icon" aria-label="Close deployment history" onClick={() => setHistoryOpen(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="modal-body">
+              {deployments.length === 0 ? (
+                <div className="empty-state" style={{ padding: "34px 20px" }}>
+                  <Globe size={24} style={{ color: "var(--muted)" }} />
+                  <h3 style={{ fontSize: 18 }}>No deployments yet.</h3>
+                  <p>Close this panel and press Publish to create your first live snapshot.</p>
+                </div>
+              ) : (
+                <div style={{ display: "grid", gap: 10 }}>
+                  {deployments.map((deployment) => {
+                    const isCurrent = deployment.id === project.current_deployment_id;
+                    return (
+                      <div key={deployment.id} style={{ padding: 16, borderRadius: 18, border: `1px solid ${isCurrent ? "rgba(126,226,168,.32)" : "var(--border)"}`, background: isCurrent ? "rgba(80,220,140,.05)" : "rgba(255,255,255,.025)" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+                              <span className={`badge ${deployment.status === "ready" ? "success" : deployment.status === "failed" ? "danger" : "warn"}`}>{deployment.status}</span>
+                              {isCurrent && <span className="badge info">Live now</span>}
+                              <span className="badge">{deployment.provider}</span>
+                              <span className="faint" style={{ fontSize: 12 }}>{formatRelativeTime(deployment.created_at)}</span>
+                            </div>
+                            {deployment.url ? (
+                              <a href={deployment.url} target="_blank" rel="noreferrer" className="mono" style={{ fontSize: 12, color: "#cfd8ff", wordBreak: "break-all", textDecoration: "underline" }}>
+                                {deployment.url}
+                              </a>
+                            ) : (
+                              <span className="faint" style={{ fontSize: 12 }}>No URL recorded</span>
+                            )}
+                          </div>
+                          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                            {deployment.status === "ready" && !isCurrent && (
+                              <button type="button" className="btn btn-primary btn-sm" onClick={() => void rollback(deployment.id)} disabled={rollbackBusy === deployment.id}>
+                                {rollbackBusy === deployment.id ? <Loader2 size={13} className="spin" /> : <Undo2 size={13} />}
+                                Make live
+                              </button>
+                            )}
+                            {deployment.url && (
+                              <a href={deployment.url} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
+                                <ExternalLink size={13} /> Open
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                        {deployment.logs && (
+                          <details style={{ marginTop: 10 }}>
+                            <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--muted)" }}>View build & deploy log</summary>
+                            <pre className="code-view" style={{ marginTop: 8, maxHeight: 180 }}>{deployment.logs}</pre>
+                          </details>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            <div className="modal-foot">
+              <button type="button" className="btn btn-ghost" onClick={() => setHistoryOpen(false)}>
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,36 @@
+{
+  "name": "getlayers-platform",
+  "private": true,
+  "packageManager": "pnpm@10.32.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "turbo run dev --parallel",
+    "dev:web": "pnpm --filter @getlayers/web dev",
+    "dev:mcp": "pnpm --filter @getlayers/mcp dev",
+    "dev:worker": "pnpm --filter @getlayers/worker dev",
+    "build": "turbo run build",
+    "build:web": "pnpm --filter @getlayers/web build",
+    "start:web": "pnpm --filter @getlayers/web start",
+    "start:mcp": "pnpm --filter @getlayers/mcp start",
+    "lint": "turbo run lint",
+    "check-types": "turbo run check-types",
+    "typecheck": "turbo run check-types",
+    "test": "turbo run test",
+    "test:e2e": "turbo run test:e2e",
+    "db:migrate": "pnpm --filter @getlayers/db migrate",
+    "db:types": "pnpm --filter @getlayers/db generate-types",
+    "format": "prettier --write .",
+    "clean": "rimraf node_modules apps/*/node_modules apps/*/.next apps/*/dist packages/*/node_modules packages/*/dist .turbo"
+  },
+  "devDependencies": {
+    "@playwright/test": "catalog:",
+    "@typescript-eslint/parser": "catalog:",
+    "eslint": "catalog:",
+    "prettier": "catalog:",
+    "rimraf": "catalog:",
+    "turbo": "catalog:",
+    "typescript": "catalog:"
+  }
+}

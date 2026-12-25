@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="ABHIBHIDEVELOPER mark">
+  <defs>
+    <radialGradient id="g" cx="28%" cy="20%" r="95%">
+      <stop offset="0%" stop-color="#f6e3bd"/>
+      <stop offset="45%" stop-color="#e2bd82"/>
+      <stop offset="100%" stop-color="#b57c34"/>
+    </radialGradient>
+  </defs>
+  <rect width="128" height="128" rx="26" fill="url(#g)"/>
+  <rect x="18" y="20" width="92" height="70" rx="14" fill="none" stroke="#0a0a0a" stroke-width="8"/>
+  <path d="M46 90 L38 106 M82 90 L90 106" stroke="#0a0a0a" stroke-width="8" stroke-linecap="round"/>
+  <rect x="38" y="102" width="52" height="12" rx="4" fill="none" stroke="#0a0a0a" stroke-width="8"/>
+  <g fill="none" stroke="#0a0a0a" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="64" cy="38" r="7"/>
+    <path d="M64 45 V61"/>
+    <circle cx="38" cy="50" r="6"/>
+    <path d="M44 50 H52 V61"/>
+    <circle cx="90" cy="50" r="6"/>
+    <path d="M84 50 H76 V61"/>
+    <circle cx="27" cy="68" r="5.5"/>
+    <path d="M32 68 H42"/>
+    <circle cx="101" cy="68" r="5.5"/>
+    <path d="M96 68 H86"/>
+    <path d="M48 64 H54 L59 70 L64 62 L69 70 L74 64 H80"/>
+    <circle cx="64" cy="78" r="12"/>
+  </g>
+</svg>

@@ -1,0 +1,38 @@
+{
+  "name": "@getlayers/admin-access",
+  "version": "1.0.0",
+  "private": true,
+  "sideEffects": false,
+  "serverOnly": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./allowlist": "./src/allowlist.ts",
+    "./is-platform-admin": "./src/is-platform-admin.ts",
+    "./guard": "./src/guard.ts",
+    "./audit": "./src/audit.ts",
+    "./errors": "./src/errors.ts"
+  },
+  "scripts": {
+    "dev": "tsc -p tsconfig.json --watch --preserveWatchOutput",
+    "build": "tsc -p tsconfig.json",
+    "lint": "eslint src --max-warnings=0",
+    "check-types": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "clean": "rimraf dist"
+  },
+  "dependencies": {
+    "@clerk/nextjs": "catalog:",
+    "@getlayers/db": "workspace:*",
+    "@getlayers/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "rimraf": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

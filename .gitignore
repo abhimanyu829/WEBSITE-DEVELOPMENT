@@ -1,0 +1,45 @@
+# Dependencies
+node_modules/
+**/node_modules/
+.pnpm-store/
+
+# Turborepo / builds
+.turbo/
+**/.turbo/
+.next/
+**/.next/
+out/
+dist/
+**/dist/
+coverage/
+*.tsbuildinfo
+*.log
+
+# Environment files — never commit secrets
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!.env.*.example
+!**/.env.example
+!**/.env.*.example
+
+# Local demo data
+.data/
+**/.data/
+
+# Playwright
+playwright-report/
+**/playwright-report/
+test-results/
+**/test-results/
+blob-report/
+.playwright/
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

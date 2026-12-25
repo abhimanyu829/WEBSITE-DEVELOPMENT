@@ -1,0 +1,36 @@
+{
+  "name": "@getlayers/config",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/env.ts",
+  "types": "./src/env.ts",
+  "exports": {
+    ".": "./src/env.ts",
+    "./env": "./src/env.ts",
+    "./tsconfig.base.json": "./tsconfig.base.json"
+  },
+  "files": [
+    "src",
+    "tsconfig.base.json",
+    "eslint.base.mjs",
+    "prettier.json"
+  ],
+  "scripts": {
+    "dev": "echo 'config package has no dev server'",
+    "build": "tsc -p tsconfig.json",
+    "lint": "eslint src --max-warnings=0",
+    "check-types": "tsc -p tsconfig.json --noEmit",
+    "test": "echo 'config package tests run through consuming apps'",
+    "clean": "rimraf dist"
+  },
+  "dependencies": {
+    "@getlayers/shared": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "rimraf": "catalog:",
+    "typescript": "catalog:"
+  }
+}

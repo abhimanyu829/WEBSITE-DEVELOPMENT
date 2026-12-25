@@ -1,0 +1,74 @@
+import { requirePlatformAdmin } from "@/lib/auth";
+import { z } from "zod";
+import { handleApiError, jsonOk, readJson } from "@/lib/http";
+import { requireSecurityPermission } from "@/features/security/guard";
+import { CUSTOM_PROVIDER_ENV_ALLOWLIST, deleteCustomProvider, getCustomProviderAdmin, updateCustomProvider } from "@/features/custom-providers/admin";
+
+export const dynamic = "force-dynamic";
+
+type Ctx = { params: Promise<{ providerKey: string }> };
+
+const patchSchema = z.object({
+  displayName: z.string().trim().min(1).max(80).optional(),
+  providerType: z.enum(["openai_compatible", "anthropic_compatible", "custom"]).optional(),
+  baseUrl: z.string().trim().min(4).max(500).optional(),
+  apiKeyEnvVar: z.enum(CUSTOM_PROVIDER_ENV_ALLOWLIST).optional(),
+  defaultModelId: z.string().trim().max(160).nullable().optional(),
+  modelsAvailable: z.array(z.string().trim().min(1).max(160)).max(200).optional(),
+  capabilities: z.record(z.string(), z.unknown()).optional(),
+  isEnabled: z.boolean().optional(),
+  isDefaultFallback: z.boolean().optional(),
+  timeoutMs: z.number().int().min(1000).max(600000).optional(),
+  maxRetries: z.number().int().min(0).max(5).optional(),
+  notes: z.string().trim().max(1000).nullable().optional(),
+  reason: z.string().trim().max(300).optional(),
+});
+
+export async function GET(_request: Request, ctx: Ctx) {
+  try {
+    await requirePlatformAdmin();
+    await requireSecurityPermission("model.provider.manage");
+    const { providerKey } = await ctx.params;
+    return jsonOk(await getCustomProviderAdmin(providerKey));
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function PATCH(request: Request, ctx: Ctx) {
+  try {
+    await requirePlatformAdmin();
+    const auth = await requireSecurityPermission("model.provider.manage");
+    const { providerKey } = await ctx.params;
+    const input = await readJson(request, patchSchema);
+    const { reason, ...patch } = input;
+    const provider = await updateCustomProvider({
+      actorUserId: auth.userId,
+      providerKey,
+      patch,
+      ...(reason !== undefined ? { reason } : {}),
+    });
+    return jsonOk({ provider });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function DELETE(request: Request, ctx: Ctx) {
+  try {
+    await requirePlatformAdmin();
+    const auth = await requireSecurityPermission("model.provider.manage");
+    const { providerKey } = await ctx.params;
+    let reason: string | undefined;
+    try {
+      const raw = (await request.json()) as { reason?: unknown };
+      if (typeof raw?.reason === "string" && raw.reason.trim()) reason = raw.reason.trim().slice(0, 300);
+    } catch {
+      reason = undefined;
+    }
+    const result = await deleteCustomProvider({ actorUserId: auth.userId, providerKey, ...(reason ? { reason } : {}) });
+    return jsonOk(result);
+  } catch (error) {
+    return handleApiError(error);
+  }
+}

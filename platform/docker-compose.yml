@@ -1,0 +1,55 @@
+# Local development stack for GetLayers Studio.
+# Usage: docker compose up -d
+#
+# - postgres  (pgvector/pgvector:pg16)  localhost:54322 → user/pass/db: getlayers
+# - redis     (redis:7-alpine)          localhost:6379  → REDIS_URL=redis://localhost:6379
+# - mailhog   (mailhog/mailhog)         SMTP localhost:1025 · UI http://localhost:8025
+#
+# The web app runs in zero-config demo mode without this stack. With the stack
+# up you can point REDIS_URL at Redis for the BullMQ worker and connect Supabase
+# CLI / psql to Postgres. The full production schema lives in
+# supabase/migrations/0001_init.sql (apply it to Supabase, which provides the
+# auth/storage schemas used by RLS).
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: getlayers-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: getlayers
+      POSTGRES_PASSWORD: getlayers
+      POSTGRES_DB: getlayers
+    ports:
+      - "54322:5432"
+    volumes:
+      - getlayers_pg:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U getlayers -d getlayers"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: getlayers-redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mailhog:
+    image: mailhog/mailhog:v1.0.1
+    container_name: getlayers-mailhog
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+volumes:
+  getlayers_pg:

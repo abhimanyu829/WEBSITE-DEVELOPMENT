@@ -1,0 +1,5 @@
+﻿# Privacy policy (template — have counsel review before publishing)
+
+GetLayers Studio ("we") processes account identifiers (name, email, avatar), organization membership, workspace content (projects, files, prompts, chat, generated sites), billing references from Razorpay (never card numbers), usage/audit logs, and support tickets. We use this data to provide, secure and improve the service, to bill customers, and to prevent abuse. We do not sell personal data. Sub-processors include Clerk (auth), Supabase (database/storage), Razorpay (payments), Sentry (error monitoring, PII disabled), Vercel/Fly.io/Cloudflare (hosting), and configured AI model providers (prompt + project file context only; secrets are never included).
+
+Retention: workspace content is kept while the workspace is active; audit logs up to 24 months; backups per Supabase PITR window. Users can request export or deletion via Dashboard or privacy@getlayers.ai. Our legal basis is contract performance and legitimate interest in security. Contact privacy@getlayers.ai for requests; you may complain to your data protection authority.

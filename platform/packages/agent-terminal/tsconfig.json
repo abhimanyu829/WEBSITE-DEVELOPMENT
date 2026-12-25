@@ -1,0 +1,6 @@
+{
+  "extends": "../config/tsconfig.base.json",
+  "compilerOptions": { "outDir": "dist", "rootDir": "src", "types": ["node"] },
+  "references": [{ "path": "../shared" }, { "path": "../context-security" }],
+  "include": ["src"]
+}

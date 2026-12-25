@@ -1,0 +1,41 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# Single source of truth for shared dependency versions (pnpm catalogs).
+# Every workspace package references these as "catalog:" — never hardcode a
+# shared dependency version in an individual package.json.
+catalog:
+  react: 19.3.1
+  react-dom: 19.3.1
+  next: 16.5.3
+  typescript: ^5.9.3
+  zod: ^4.6.7
+  "@clerk/nextjs": ^7.15.3
+  "@clerk/backend": ^3.41.0
+  svix: ^2.11.2
+  fflate: ^0.8.4
+  "@supabase/supabase-js": ^2.121.0
+  razorpay: ^2.9.9
+  pino: ^10.4.0
+  "@sentry/nextjs": ^11.29.0
+  "@sentry/node": ^11.29.0
+  bullmq: ^6.9.0
+  ioredis: ^6.2.0
+  vitest: ^5.1.2
+  "@playwright/test": ^1.50.0
+  lucide-react: ^1.94.0
+  "@modelcontextprotocol/sdk": ^1.32.3
+  tsx: ^4.20.3
+  tailwindcss: ^4.3.5
+  "@tailwindcss/postcss": ^4.3.5
+  clsx: ^2.1.1
+  tailwind-merge: ^3.3.0
+  "@types/node": ^22.15.29
+  "@types/react": ^19.1.6
+  "@types/react-dom": ^19.1.5
+  eslint: ^10.17.0
+  "@typescript-eslint/parser": ^8.77.0
+  prettier: ^3.10.3
+  turbo: ^2.11.17
+  rimraf: ^6.1.6

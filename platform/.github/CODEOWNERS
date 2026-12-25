@@ -1,0 +1,10 @@
+# Default owners for the monorepo. Update with real GitHub handles before enabling branch protection.
+* @getlayers/platform
+
+/apps/web/ @getlayers/web
+/apps/mcp/ @getlayers/platform
+/apps/worker/ @getlayers/platform
+/packages/db/ @getlayers/platform
+/packages/shared/ @getlayers/platform
+/packages/observability/ @getlayers/platform
+/.github/workflows/ @getlayers/platform
