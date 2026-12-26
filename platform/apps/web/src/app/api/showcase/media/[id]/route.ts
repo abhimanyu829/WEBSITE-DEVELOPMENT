@@ -1,4 +1,6 @@
 import { getShowcaseSourceUrl } from "@/lib/showcase-media";
+import { requestContext } from "@/lib/logger";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +21,22 @@ export async function GET(request: Request, ctx: Ctx) {
   const fetchSite = (request.headers.get("sec-fetch-site") ?? "").toLowerCase();
   if (fetchSite === "cross-site") {
     return new Response("Forbidden", { status: 403, headers: { "X-Content-Type-Options": "nosniff" } });
+  }
+  const { ip } = requestContext(request);
+  try {
+    const rate = await checkRateLimit(`showcase-media:${ip ?? "unknown"}`, 180, 60_000);
+    if (!rate.allowed) {
+      const retryAfter = String(Math.max(1, Math.ceil((rate.resetAt - Date.now()) / 1000)));
+      return new Response("Too many requests", {
+        status: 429,
+        headers: { "Retry-After": retryAfter, "X-Content-Type-Options": "nosniff" },
+      });
+    }
+  } catch {
+    return new Response("Service temporarily unavailable", {
+      status: 503,
+      headers: { "X-Content-Type-Options": "nosniff" },
+    });
   }
   const { id } = await ctx.params;
   const sourceUrl = getShowcaseSourceUrl(id);
@@ -58,7 +76,7 @@ export async function GET(request: Request, ctx: Ctx) {
   const headers = new Headers({
     "Content-Type": safeContentType,
     "Accept-Ranges": "bytes",
-    "Cache-Control": "private, max-age=3600",
+    "Cache-Control": "private, max-age=86400, immutable",
     "Content-Disposition": "inline",
     "Cross-Origin-Resource-Policy": "same-origin",
     "X-Content-Type-Options": "nosniff",

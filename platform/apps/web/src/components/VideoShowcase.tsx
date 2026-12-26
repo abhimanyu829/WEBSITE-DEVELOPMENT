@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const CLIP_IDS = Array.from({ length: 25 }, (_, i) => `clip-${String(i + 1).padStart(2, "0")}`);
 
@@ -12,55 +12,117 @@ function mediaPath(id: string): string {
   return `/api/showcase/media/${id}`;
 }
 
-function ShowcaseClipCard({ id, label }: { id: string; label: string }) {
+function ShowcaseClipCard({ id, label, eager = false }: { id: string; label: string; eager?: boolean }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     const node = cardRef.current;
     const video = videoRef.current;
     if (!node || !video) return;
 
-    // Assign same-origin proxy path only on the client so SSR HTML never lists media attributes
-    // and browser extensions injecting data-video before hydration cannot trigger mismatches.
-    if (!video.getAttribute("src")) {
-      video.setAttribute("src", mediaPath(id));
+    let retried = false;
+    let mounted = true;
+    const src = mediaPath(id);
+
+    const ensureSrc = () => {
+      if (!video.getAttribute("src")) {
+        video.setAttribute("src", src);
+      }
+    };
+
+    const onReady = () => {
+      if (mounted) setReady(true);
+    };
+
+    const onError = () => {
+      if (!mounted || retried) return;
+      retried = true;
+      window.setTimeout(() => {
+        if (!mounted) return;
+        video.setAttribute("src", src);
+        video.load();
+        void video.play().catch(() => undefined);
+      }, 450);
+    };
+
+    video.addEventListener("loadeddata", onReady);
+    video.addEventListener("canplay", onReady);
+    video.addEventListener("playing", onReady);
+    video.addEventListener("error", onError);
+
+    // Eagerly start visible marquee clips so initial paint never shows blank slots.
+    if (eager) {
+      ensureSrc();
+      video.preload = "auto";
+      void video.play().catch(() => undefined);
     }
 
-    const observer = new IntersectionObserver(
+    // Preload ahead horizontally + vertically so scrolling marquee cards arrive decoded.
+    const preloadObserver = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
           if (entry.isIntersecting) {
+            ensureSrc();
+            video.preload = "auto";
+            preloadObserver.disconnect();
+            break;
+          }
+        }
+      },
+      { rootMargin: "520px 640px" },
+    );
+
+    const playObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            ensureSrc();
+            if (video.readyState >= 2) setReady(true);
             void video.play().catch(() => undefined);
-          } else {
+          } else if (!eager) {
             video.pause();
           }
         }
       },
-      { rootMargin: "120px" },
+      { rootMargin: "180px 260px" },
     );
-    observer.observe(node);
+
+    preloadObserver.observe(node);
+    playObserver.observe(node);
+
+    if (video.readyState >= 2) setReady(true);
+
     return () => {
-      observer.disconnect();
+      mounted = false;
+      preloadObserver.disconnect();
+      playObserver.disconnect();
+      video.removeEventListener("loadeddata", onReady);
+      video.removeEventListener("canplay", onReady);
+      video.removeEventListener("playing", onReady);
+      video.removeEventListener("error", onError);
       video.pause();
     };
-  }, [id]);
+  }, [id, eager]);
 
   return (
     <div
       ref={cardRef}
-      className="showcase-card"
+      className={`showcase-card${ready ? " is-ready" : ""}`}
       onContextMenu={(e) => e.preventDefault()}
       onDragStart={(e) => e.preventDefault()}
       aria-label={label}
     >
+      <div className="showcase-skeleton" aria-hidden="true" />
       <video
         ref={videoRef}
         className="showcase-video"
         muted
         loop
         playsInline
-        preload="metadata"
+        autoPlay={eager}
+        preload={eager ? "auto" : "metadata"}
         disablePictureInPicture
         disableRemotePlayback
         controlsList="nodownload noplaybackrate noremoteplayback"
@@ -95,6 +157,7 @@ function ShowcaseRow({
           <ShowcaseClipCard
             key={`${id}-${idx}`}
             id={id}
+            eager={idx < 5}
             label={`Showcase ${id.replace("clip-", "")}`}
           />
         ))}

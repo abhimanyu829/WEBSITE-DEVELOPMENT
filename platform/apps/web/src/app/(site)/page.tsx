@@ -4,6 +4,7 @@ import { getStore, publicTemplate } from "@getlayers/db";
 import type { PublicTemplate } from "@getlayers/shared";
 import { TemplateCard } from "@/components/TemplateCard";
 import { VideoShowcase } from "@/components/VideoShowcase";
+import { StudioWalkthroughAnimation } from "@/components/StudioWalkthroughAnimation";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,7 @@ async function loadTemplates(): Promise<PublicTemplate[]> {
 const faqs = [
   {
     q: "Is there anything I can try for free?",
-    a: "Yes. The Free plan includes two active projects, 20 AI edits a month, one deployment and the built-in Studio Local Engine. Fork any free template, prompt-edit it and publish your first site without adding a card.",
+    a: "Not everything is free — full access, premium templates, advanced AI models and higher quotas require a paid subscription. Only the Free starter plan is available at no cost, and it includes 2 active projects, 20 AI edits per month, 1 live deployment, the Studio Local Engine and community support. Upgrade anytime when you need more.",
   },
   {
     q: "How does the Lovable-style editor work?",
@@ -171,11 +172,11 @@ export default async function HomePage() {
         <div className="shell">
           <div className="stats-strip">
             <div className="stat-tile">
-              <b>98</b>
+              <b>100+</b>
               <span>Median mobile performance target across templates</span>
             </div>
             <div className="stat-tile">
-              <b>92+</b>
+              <b>100+</b>
               <span>Technical SEO score out of the box — sitemap, JSON-LD, canonical</span>
             </div>
             <div className="stat-tile">
@@ -251,6 +252,8 @@ export default async function HomePage() {
           </div>
         </div>
       </section>
+
+      <StudioWalkthroughAnimation />
 
       <section className="section" style={{ paddingTop: 20 }}>
         <div className="shell">

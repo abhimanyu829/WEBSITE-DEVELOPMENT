@@ -26,12 +26,34 @@ import { LogoMark } from "./Logo";
 import { PlatformAdminOnly } from "./platform-admin-only";
 
 const menuLinks = [
+  { href: "/templates", label: "Library" },
   { href: "/tools", label: "Tools" },
   { href: "/pricing", label: "Pricing" },
   { href: "/docs", label: "Docs" },
-  { href: "/programs/affiliate", label: "Affiliate" },
+  { href: "/about", label: "About" },
   { href: "/contact", label: "Contact" },
 ];
+
+const primaryNavLinks = [
+  { href: "/templates", label: "Library" },
+  { href: "/tools", label: "Tools" },
+  { href: "/pricing", label: "Pricing" },
+  { href: "/docs", label: "Docs" },
+  { href: "/about", label: "About" },
+  { href: "/contact", label: "Contact" },
+];
+
+function FigmaPillIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 38 57" fill="none" aria-hidden="true" className="nav-figma-svg">
+      <path d="M19 28.5A9.5 9.5 0 1 1 28.5 19 9.5 9.5 0 0 1 19 28.5Z" fill="#1ABCFE" />
+      <path d="M9.5 47.5A9.5 9.5 0 0 1 19 38v9.5a9.5 9.5 0 0 1-9.5 0Z" fill="#0ACF83" />
+      <path d="M19 0v19h9.5a9.5 9.5 0 1 0 0-19H19Z" fill="#FF7262" />
+      <path d="M0 9.5A9.5 9.5 0 0 0 9.5 19H19V0H9.5A9.5 9.5 0 0 0 0 9.5Z" fill="#F24E1E" />
+      <path d="M0 28.5A9.5 9.5 0 0 0 9.5 38H19V19H9.5A9.5 9.5 0 0 0 0 28.5Z" fill="#A259FF" />
+    </svg>
+  );
+}
 
 const libraryTiles = [
   { href: "/templates", title: "Templates", desc: "Full cinematic sites", icon: LayoutGrid, hue: "linear-gradient(135deg,#1c2b6b,#4f7dff)" },
@@ -87,36 +109,55 @@ export function SiteHeader({
 
   return (
     <>
-      <header className="topbar">
+      <header className="topbar topbar-pills">
         <Link href="/" className="logo-btn" aria-label="ABHIBHIDEVELOPER home">
           <LogoMark size={26} />
         </Link>
-        <form className="search-pill" onSubmit={submitSearch}>
-          <Search size={17} aria-hidden="true" />
+
+        <form className={`search-pill${query ? " has-query" : ""}`} onSubmit={submitSearch}>
+          <Search size={16} aria-hidden="true" />
           <input
             ref={inputRef}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search the library"
+            placeholder="Search library…"
             aria-label="Search templates"
           />
           <span className="kbd">/</span>
         </form>
-        <div className="topbar-right">
-          <Link href="/templates" className={`topbar-link ${pathname === "/templates" ? "active" : ""}`}>
-            Library
+
+        <nav className="nav-pill-group nav-pill-links" aria-label="Primary navigation">
+          {primaryNavLinks.map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={`nav-pill-link${pathname === item.href ? " active" : ""}`}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+
+        <Link href="/dashboard" className="nav-pill-group nav-pill-studio">
+          <Box size={15} aria-hidden="true" />
+          <span>Studio</span>
+          <span className="nav-new-badge">New</span>
+        </Link>
+
+        <div className="nav-pill-group nav-pill-integrations">
+          <Link href="/mcp" className={`nav-pill-link${pathname === "/mcp" ? " active" : ""}`}>
+            <Sparkles size={14} aria-hidden="true" />
+            <span>MCP</span>
           </Link>
-          <Link href="/pricing" className={`topbar-link ${pathname === "/pricing" ? "active" : ""}`}>
-            Pricing
+          <Link href="/figma" className={`nav-pill-link${pathname === "/figma" ? " active" : ""}`}>
+            <FigmaPillIcon />
+            <span>Figma</span>
           </Link>
-          <Link href={user.isDemo ? "/dashboard" : "/dashboard"} className="btn btn-primary btn-sm" style={{ height: 40 }}>
-            Open Studio
-            <ArrowRight size={15} />
-          </Link>
-          <button type="button" className="icon-btn" aria-label={open ? "Close menu" : "Open menu"} onClick={() => setOpen((v) => !v)}>
-            {open ? <X size={22} /> : <Menu size={22} />}
-          </button>
         </div>
+
+        <button type="button" className="icon-btn nav-menu-btn" aria-label={open ? "Close menu" : "Open menu"} onClick={() => setOpen((v) => !v)}>
+          {open ? <X size={20} /> : <Menu size={20} />}
+        </button>
       </header>
 
       {open && (

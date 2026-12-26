@@ -2,11 +2,16 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowUpRight, KeyRound, ShieldCheck, Terminal, Workflow } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
+import { env } from "@/lib/env";
 
 export const metadata: Metadata = {
   title: "MCP server",
   description: "Connect Claude Desktop, Cursor, Codex or any MCP client to ABHIBHIDEVELOPER Studio. List templates, create projects, apply AI edits, get signed previews and deploy — all audited and entitlement-checked.",
 };
+
+function resolvePublicMcpUrl(): string {
+  return env.mcpPublicUrl;
+}
 
 function Code({ title, children }: { title: string; children: string }) {
   return (
@@ -35,6 +40,7 @@ const tools = [
 ];
 
 export default function McpPage() {
+  const mcpUrl = resolvePublicMcpUrl();
   return (
     <>
       <section className="page-hero">
@@ -62,12 +68,14 @@ export default function McpPage() {
               <div className="card-icon">
                 <Terminal size={18} />
               </div>
-              <h3>1 · Start the server</h3>
-              <p>Run the standalone MCP app locally or deploy it as a container. It speaks Streamable HTTP at <code>/mcp</code>.</p>
-              <Code title="terminal">{`cd platform
-pnpm install
-pnpm --dir apps/mcp dev
-# MCP endpoint → http://localhost:3001/mcp`}</Code>
+              <h3>1 · Production endpoint</h3>
+              <p>Connect directly to the hosted Streamable HTTP MCP server at <code>/mcp</code> — or run it locally for development.</p>
+              <Code title="endpoint">{`# Production
+${mcpUrl}
+
+# Local development
+cd platform && pnpm --dir apps/mcp dev
+# → http://localhost:3001/mcp`}</Code>
             </div>
             <div className="glass-card">
               <div className="card-icon">
@@ -100,12 +108,12 @@ pnpm --dir apps/mcp dev
               <p style={{ marginBottom: 14 }}>Add this to <code>claude_desktop_config.json</code>, then restart Claude Desktop.</p>
               <Code title="claude_desktop_config.json">{`{
   "mcpServers": {
-    "abhihideveloper": {
+    "abhibhideveloper": {
       "command": "npx",
       "args": [
         "-y",
         "mcp-remote",
-        "http://localhost:3001/mcp",
+        "${mcpUrl}",
         "--header",
         "Authorization: Bearer gl_mcp_YOUR_KEY"
       ]
@@ -118,8 +126,8 @@ pnpm --dir apps/mcp dev
               <p style={{ marginBottom: 14 }}>Create <code>.cursor/mcp.json</code> in your project or add it globally in Cursor settings.</p>
               <Code title=".cursor/mcp.json">{`{
   "mcpServers": {
-    "abhihideveloper": {
-      "url": "http://localhost:3001/mcp",
+    "abhibhideveloper": {
+      "url": "${mcpUrl}",
       "headers": {
         "Authorization": "Bearer gl_mcp_YOUR_KEY"
       }
@@ -127,7 +135,7 @@ pnpm --dir apps/mcp dev
   }
 }`}</Code>
               <h3 style={{ marginTop: 22 }}>Generic HTTP client</h3>
-              <Code title="JSON-RPC over Streamable HTTP">{`curl -N http://localhost:3001/mcp \\
+              <Code title="JSON-RPC over Streamable HTTP">{`curl -N ${mcpUrl} \\
   -H "Authorization: Bearer gl_mcp_YOUR_KEY" \\
   -H "Content-Type: application/json" \\
   -H "Accept: application/json, text/event-stream" \\

@@ -133,7 +133,6 @@ export async function hasVerifiedServerMfa(): Promise<boolean> {
     const session = await auth();
     if (!session.userId) return false;
     const claims = (session.sessionClaims ?? {}) as Record<string, unknown>;
-    if (claims.platform_admin_elevated === true) return true;
     const amr = Array.isArray(claims.amr) ? claims.amr.map((entry) => String(entry).toLowerCase()) : [];
     return amr.some((factor) => ["mfa", "otp", "totp", "sms", "phone", "webauthn", "passkey"].includes(factor));
   } catch {

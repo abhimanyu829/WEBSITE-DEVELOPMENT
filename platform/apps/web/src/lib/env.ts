@@ -184,7 +184,11 @@ const webEnvSchema = z
       razorpayPlanProMonthly: value.RAZORPAY_PLAN_PRO_MONTHLY,
       razorpayPlanProYearly: value.RAZORPAY_PLAN_PRO_YEARLY,
       mcpInternalSecret: value.MCP_INTERNAL_SECRET,
-      mcpPublicUrl: (value.MCP_PUBLIC_URL ?? value.NEXT_PUBLIC_MCP_URL ?? "http://localhost:3001/mcp").replace(/\/$/, ""),
+      mcpPublicUrl: (
+        value.MCP_PUBLIC_URL ??
+        value.NEXT_PUBLIC_MCP_URL ??
+        (value.NODE_ENV === "production" ? "https://mcp.abhibhideveloper.tech/mcp" : "http://localhost:3001/mcp")
+      ).replace(/\/$/, ""),
       mcpOauthAudience: value.MCP_OAUTH_AUDIENCE,
       previewTokenSecret: value.PREVIEW_TOKEN_SECRET,
       cronSecret: value.CRON_SECRET,

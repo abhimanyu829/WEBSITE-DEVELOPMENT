@@ -163,7 +163,7 @@ export function McpPanel({
           <pre>{mcpUrl}</pre>
         </div>
         <p className="faint" style={{ fontSize: 12, marginTop: 12 }}>
-          Local default: <code>http://localhost:3001/mcp</code> (run <code>pnpm dev:mcp</code>). In production set <code>MCP_PUBLIC_URL</code> to your deployed MCP service.
+          Production default: <code>https://mcp.abhibhideveloper.tech/mcp</code>. For local dev set <code>MCP_PUBLIC_URL=http://localhost:3001/mcp</code> and run <code>pnpm dev:mcp</code>.
         </p>
       </section>
 
