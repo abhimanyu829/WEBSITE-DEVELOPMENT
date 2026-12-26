@@ -295,9 +295,9 @@ export async function sendBillingEmailVerification(input: SendVerificationInput)
 
   let delivered = false;
   try {
-    await input.deliver({ to: targetEmail, code, expiresAt });
-    delivered = true;
-    await store.updateRows("billing_email_verifications", { id: row.id }, { delivery_status: "sent", delivery_error: null });
+    const outcome = await input.deliver({ to: targetEmail, code, expiresAt });
+    delivered = outcome && typeof outcome === "object" ? outcome.delivered : true;
+    await store.updateRows("billing_email_verifications", { id: row.id }, { delivery_status: delivered ? "sent" : "simulated", delivery_error: null });
   } catch (error) {
     const message = error instanceof Error ? error.message : "delivery failed";
     await store.updateRows("billing_email_verifications", { id: row.id }, { delivery_status: "failed", delivery_error: message.slice(0, 300) });

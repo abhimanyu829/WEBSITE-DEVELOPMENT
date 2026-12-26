@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowUpRight, Frame, Layers, RefreshCw, ShieldCheck } from "lucide-react";
+import { ArrowDown, ArrowLeftRight, ArrowUpRight, Frame, Layers, RefreshCw, ShieldCheck } from "lucide-react";
 
 export const metadata: Metadata = {
   title: "Figma plugin",
@@ -24,6 +24,33 @@ export default function FigmaPage() {
             <Link href="/mcp" className="btn btn-ghost">
               See MCP tools <ArrowUpRight size={15} />
             </Link>
+          </div>
+        </div>
+      </section>
+
+      <section className="section" style={{ paddingTop: 12, paddingBottom: 24 }}>
+        <div className="shell">
+          <div className="figma-video-card">
+            <div className="figma-video-bar">
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <i />
+                <i />
+                <i />
+              </div>
+              <span>figma · mcp rebuild demo</span>
+              <span className="badge" style={{ fontSize: 11, height: 22 }}>Live preview</span>
+            </div>
+            <video
+              className="figma-video-el"
+              src="/videos/mcp-figma-rebuild-v4.mp4"
+              autoPlay
+              loop
+              muted
+              playsInline
+              preload="metadata"
+              controlsList="nodownload"
+              disablePictureInPicture
+            />
           </div>
         </div>
       </section>
@@ -65,16 +92,48 @@ export default function FigmaPage() {
                   <i />
                   <span style={{ marginLeft: 8 }}>figma-relay · architecture</span>
                 </div>
-                <div className="terminal-body">{`┌─────────────────────┐        ┌──────────────────────┐
-│  Figma Plugin       │◄──────►│  WebSocket relay /   │
-│  (Figma sandbox)    │        │  MCP server node     │
-└──────────┬──────────┘        └──────────┬───────────┘
-           │ frame key + node id          │ signed tool call
-           ▼                              ▼
-┌─────────────────────┐        ┌──────────────────────┐
-│  figma_frames       │◄──────►│  abhihideveloper_figma_sync│
-│  (Postgres lineage) │        │  → rebuild project   │
-└─────────────────────┘        └──────────────────────┘`}</div>
+                <div className="terminal-body figma-arch-body">
+                  <div className="figma-arch-row">
+                    <div className="figma-arch-node">
+                      <span className="figma-arch-tag">Client</span>
+                      <strong>Figma Plugin</strong>
+                      <span>Figma sandbox</span>
+                    </div>
+                    <div className="figma-arch-link-x" aria-hidden="true">
+                      <ArrowLeftRight size={15} />
+                    </div>
+                    <div className="figma-arch-node">
+                      <span className="figma-arch-tag">Transport</span>
+                      <strong>WebSocket Relay</strong>
+                      <span>MCP server node</span>
+                    </div>
+                  </div>
+                  <div className="figma-arch-connectors" aria-hidden="true">
+                    <div className="figma-arch-link-y">
+                      <ArrowDown size={13} />
+                      <span>frame key + node id</span>
+                    </div>
+                    <div className="figma-arch-link-y">
+                      <ArrowDown size={13} />
+                      <span>signed tool call</span>
+                    </div>
+                  </div>
+                  <div className="figma-arch-row">
+                    <div className="figma-arch-node">
+                      <span className="figma-arch-tag">Database</span>
+                      <strong>figma_frames</strong>
+                      <span>Postgres lineage</span>
+                    </div>
+                    <div className="figma-arch-link-x" aria-hidden="true">
+                      <ArrowLeftRight size={15} />
+                    </div>
+                    <div className="figma-arch-node figma-arch-node-accent">
+                      <span className="figma-arch-tag">Action</span>
+                      <strong>abhihideveloper_figma_sync</strong>
+                      <span>→ rebuild project</span>
+                    </div>
+                  </div>
+                </div>
               </div>
               <p style={{ marginTop: 16 }}>The backend stores lineage, never your Figma document. Rebuilds are queued as background jobs and verified by the sandbox provider before preview or deploy.</p>
             </div>
@@ -89,7 +148,9 @@ export default function FigmaPage() {
                 </ul>
               </div>
               <div className="alert info">
-                The plugin + relay are currently rolling out to design partners. The <code>figma_frames</code> table, MCP frame listing and <code>abhihideveloper_figma_sync</code> surface are reserved in the architecture.
+                <span>
+                  The plugin + relay are currently rolling out to design partners. The <code>figma_frames</code> table, MCP frame listing and <code>abhihideveloper_figma_sync</code> surface are reserved in the architecture.
+                </span>
               </div>
               <a href="mailto:hello@abhihideveloper.tech?subject=Figma%20design%20partner%20access" className="btn btn-primary btn-block">
                 Join the design-partner program <ArrowUpRight size={15} />

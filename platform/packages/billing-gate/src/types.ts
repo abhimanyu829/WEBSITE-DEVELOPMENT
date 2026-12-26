@@ -96,4 +96,4 @@ export type BillingVerificationDelivery = (input: {
   to: string;
   code: string;
   expiresAt: string;
-}) => Promise<void> | void;
+}) => Promise<void | { delivered: boolean; simulated?: boolean }> | void;

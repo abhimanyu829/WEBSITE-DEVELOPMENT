@@ -397,3 +397,80 @@ Local verification for Phases 25-35 (demo env `ALLOW_DEMO_MODE=true`,
   transactional alert email webhook, live Clerk revocation and hosted Supabase
   execution require real credentials and are documented as
   `BLOCKED_BY_EXTERNAL_DEPENDENCY`; all fail closed locally.
+
+
+---
+
+## Internal Reference (Moved from Public `/docs`)
+
+### Repository Layout
+
+```text
+platform/
+├── apps/
+│   ├── web/        Next.js 16 App Router · BFF · Studio · admin · dashboard
+│   ├── mcp/        Standalone MCP server (Streamable HTTP)
+│   └── worker/     Reconciliation / cron worker
+├── packages/
+│   ├── db/         Domain store · local JSON + Supabase Postgres adapters
+│   ├── ai/         Model gateway · prompts · built-in local engine
+│   ├── sandbox/    SandboxProvider interface · local + remote adapters
+│   ├── deploy/     DeploymentProvider · local hosting + Vercel adapter
+│   ├── shared/     Zod schemas · types · plans · path policy · errors · env reader
+│   ├── ui/         Design tokens · helpers
+│   ├── observability/ pino logger · AsyncLocalStorage request context · redact · Sentry
+│   └── config/     Shared strict TS preset · env parser · ESLint/Prettier presets
+└── packages/db/supabase/migrations/  Full Postgres schema, RLS, storage policies
+```
+
+### API Endpoint Reference
+
+```text
+GET    /api/health
+GET    /api/me
+GET    /api/templates?search=&category=
+POST   /api/templates                       (platform admin)
+PATCH  /api/templates/:id                   (platform admin)
+POST   /api/templates/:id/publish           (platform admin)
+POST   /api/templates/:id/reverify          (platform admin)
+DELETE /api/templates/:id                   (platform admin)
+
+GET    /api/projects
+POST   /api/projects                        { templateId, name? }
+GET    /api/projects/:id                    project + files + messages + models + deployments
+PATCH  /api/projects/:id                    { name?, description?, status?: "archived" }
+DELETE /api/projects/:id                    archive project
+POST   /api/projects/:id/chat               { prompt, modelConfigId?, idempotencyKey? }
+POST   /api/projects/:id/deploy             { provider?: "local"|"vercel", idempotencyKey? }
+POST   /api/projects/:id/rollback           { deploymentId }
+GET    /api/projects/:id/files/restore?path= file versions
+POST   /api/projects/:id/files/restore      { versionId }
+POST   /api/projects/:id/preview-url        signed preview (15 min)
+
+GET    /sites/:projectId[?d=:deploymentId]  hosted site (CSP sandbox)
+GET    /preview/:projectId?exp=&token=      signed preview (CSP sandbox)
+
+POST   /api/billing/checkout                { plan: "pro"|"enterprise", billingOption }
+POST   /api/billing/verify                  Razorpay signature verification
+POST   /api/billing/demo-activate           demo mode only
+POST   /api/billing/razorpay/webhook        raw-body HMAC verified webhook
+
+GET/POST /api/mcp/keys                      list / create MCP API key
+DELETE /api/mcp/keys/:id                    revoke key
+GET/POST /api/mcp/connections               list / register MCP client URL
+DELETE /api/mcp/connections/:id
+GET/POST /api/domains                       list / add custom domain
+POST   /api/domains/:id                     verify CNAME
+DELETE /api/domains/:id
+POST   /api/internal/mcp/execute            MCP tool gateway
+
+POST   /api/admin/models                    create model config
+PATCH  /api/admin/models/:id                update model config
+DELETE /api/admin/models/:id                delete or disable
+POST   /api/admin/orgs/:id/plan             manual plan override (audited)
+POST   /api/admin/orgs/:id/suspend          suspend / unsuspend
+PUT    /api/admin/flags/:key                toggle feature flag
+POST   /api/admin/billing/reconcile         reconcile Razorpay subscriptions
+POST   /api/admin/dlq/:id/replay            replay failed webhook
+GET/POST /api/cron/reconcile                worker reconciliation (CRON_SECRET)
+```

@@ -1,0 +1,33 @@
+export const COMPANY = {
+  brand: "ABHIBHI DEVELOPERS",
+  displayName: "ABHIBHIDEVELOPER",
+  legalEntity: "Abhimanyu Kumar — Sole Proprietorship (Registered MSME under Udyam Registration, Government of India)",
+  tradeNames: ["Abhibhi Developers", "Abhibhideveloper", "AbhibhiDeveloper", "ABHIBHIDEVELOPERS GROUP", "NexusAI"],
+  website: "https://www.abhibhideveloper.tech",
+  altWebsite: "https://abhibhideveloper.tech",
+  headOffice: "Prayagraj (Allahabad), Uttar Pradesh – 273010, India",
+  branchOffice: "Gorakhpur, Uttar Pradesh, India",
+  governingLaw: "Laws of India",
+  jurisdiction: "Competent courts in Gorakhpur, Uttar Pradesh, India",
+  founded: "2024",
+  team: "10+ global remote-first engineers",
+  uptimeSla: "99.99%",
+  effectiveDateAddendum: "26 July 2024",
+  policyVersion: "Version 2.4",
+  policyUpdated: "May 21, 2026",
+  emails: {
+    support: "support@abhibhideveloper.tech",
+    general: "luckypal5002@gmail.com",
+    dpo: "dpo@abhibhideveloper.tech",
+    abuse: "abuse@abhibhideveloper.tech",
+  },
+  phone: "+91 9142798767",
+  grievanceOfficer: "Grievance Officer, Abhibhi Developers (named contact details to be updated)",
+  socials: [
+    { label: "X (Twitter)", href: "https://x.com/Abhibhidevelop" },
+    { label: "YouTube", href: "https://youtube.com/@abhibhideveloper?si=mTDCqn9uBcoiObu5" },
+    { label: "Instagram", href: "https://www.instagram.com/abhibhideveloper26?rpxt=enpmMzZiNHM0c3ph" },
+    { label: "Facebook", href: "https://www.facebook.com/share/1DYXHL2h1x/" },
+  ],
+} as const;
+

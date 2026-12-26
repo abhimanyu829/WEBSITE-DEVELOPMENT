@@ -1,6 +1,7 @@
 import { getAuthContext, isClerkConfigured } from "@/lib/auth";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
+import { CookieConsentManager } from "@/components/CookieConsent";
 
 export default async function SiteLayout({ children }: { children: React.ReactNode }) {
   let user = { displayName: "Guest", plan: "free", isAdmin: false, isDemo: true };
@@ -15,6 +16,7 @@ export default async function SiteLayout({ children }: { children: React.ReactNo
       <SiteHeader clerkEnabled={isClerkConfigured()} user={user} />
       <main>{children}</main>
       <SiteFooter isAdmin={user.isAdmin} />
+      <CookieConsentManager />
     </>
   );
 }

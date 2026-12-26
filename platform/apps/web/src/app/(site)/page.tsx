@@ -3,6 +3,7 @@ import { ArrowRight, ArrowUpRight, Check, CircleDot, Globe, Layers, ShieldCheck,
 import { getStore, publicTemplate } from "@getlayers/db";
 import type { PublicTemplate } from "@getlayers/shared";
 import { TemplateCard } from "@/components/TemplateCard";
+import { VideoShowcase } from "@/components/VideoShowcase";
 
 export const dynamic = "force-dynamic";
 
@@ -134,6 +135,8 @@ export default async function HomePage() {
         </div>
       </div>
 
+      <VideoShowcase />
+
       <section className="section">
         <div className="shell">
           <div className="section-head">
@@ -176,7 +179,7 @@ export default async function HomePage() {
               <span>Technical SEO score out of the box — sitemap, JSON-LD, canonical</span>
             </div>
             <div className="stat-tile">
-              <b>13</b>
+              <b>100+</b>
               <span>AI design tools and effect prompts included in the library</span>
             </div>
             <div className="stat-tile">
@@ -267,15 +270,42 @@ export default async function HomePage() {
                   <i />
                   <span style={{ marginLeft: 8 }}>claude · abhihideveloper-mcp</span>
                 </div>
-                <div className="terminal-body">
-                  <span className="dim">→</span> abhihideveloper_start <span className="dim">{}</span>
-                  <span className="ok">✓</span> plan: pro · 11 tools ready{"\n"}
-                  <span className="dim">→</span> create_project_from_template <span className="dim">{"{ templateSlug: \"kova\" }"}</span>
-                  <span className="ok">✓</span> project 5555… · Kova Remix{"\n"}
-                  <span className="dim">→</span> apply_ai_edit <span className="dim">{"{ prompt: \"accent emerald, headline …\" }"}</span>
-                  <span className="ok">✓</span> 1 file changed · preview refreshed{"\n"}
-                  <span className="dim">→</span> deploy_project <span className="dim">{"{ projectId }"}</span>
-                  <span className="ok">✓</span> live at <span style={{ color: "#fff" }}>/sites/5555…</span>
+                <div className="terminal-body mcp-trace">
+                  {[
+                    {
+                      cmd: "abhihideveloper_start",
+                      args: "{}",
+                      result: "plan: pro · 11 tools ready",
+                    },
+                    {
+                      cmd: "create_project_from_template",
+                      args: '{ templateSlug: "kova" }',
+                      result: "project 5555… · Kova Remix",
+                    },
+                    {
+                      cmd: "apply_ai_edit",
+                      args: '{ prompt: "accent emerald, headline …" }',
+                      result: "1 file changed · preview refreshed",
+                    },
+                    {
+                      cmd: "deploy_project",
+                      args: "{ projectId }",
+                      result: "live at /sites/5555…",
+                      highlight: true,
+                    },
+                  ].map((step) => (
+                    <div key={step.cmd} className="mcp-trace-row">
+                      <div className="mcp-trace-call">
+                        <span className="mcp-trace-arrow">→</span>
+                        <span className="mcp-trace-cmd">{step.cmd}</span>
+                        <span className="mcp-trace-args">{step.args}</span>
+                      </div>
+                      <div className="mcp-trace-res">
+                        <span className="mcp-trace-ok">✓</span>
+                        <span className={step.highlight ? "mcp-trace-live" : undefined}>{step.result}</span>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
               <div className="chip-row">

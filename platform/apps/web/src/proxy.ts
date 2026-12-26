@@ -1,4 +1,4 @@
-import { clerkMiddleware, currentUser } from "@clerk/nextjs/server";
+import { clerkClient, clerkMiddleware } from "@clerk/nextjs/server";
 import { NextRequest, NextResponse, type NextFetchEvent } from "next/server";
 import { isPlatformAdminEmail, logAdminAccessAttempt } from "@getlayers/admin-access";
 import { env } from "@/lib/env";
@@ -15,8 +15,9 @@ function isAdminSurfacePath(pathname: string): boolean {
   );
 }
 
-async function currentUserEmail(): Promise<string | null> {
-  const user = await currentUser().catch(() => null);
+async function currentUserEmail(userId: string): Promise<string | null> {
+  const client = await clerkClient();
+  const user = await client.users.getUser(userId).catch(() => null);
   if (!user) return null;
   const primary = user.emailAddresses?.find((entry) => entry.id === user.primaryEmailAddressId)?.emailAddress;
   return primary ?? user.emailAddresses?.[0]?.emailAddress ?? null;
@@ -47,7 +48,7 @@ const clerkHandler = clerkEnabled
           await logAdminAccessAttempt({ path: pathname, method, request, outcome: "unauthenticated" });
           return adminNotFound(request);
         }
-        const email = await currentUserEmail();
+        const email = await currentUserEmail(userId);
         if (!isPlatformAdminEmail(email)) {
           await logAdminAccessAttempt({ path: pathname, method, request, userId, email, outcome: "middleware_denied" });
           return adminNotFound(request);

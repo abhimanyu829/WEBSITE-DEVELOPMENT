@@ -1,12 +1,11 @@
 export function LogoMark({ size = 26 }: { size?: number }) {
   return (
     <img
-      src="/brand/abhihideveloper-mark.svg"
+      src="/brand/abhihideveloper-logo.png"
       width={size}
       height={size}
-      alt=""
-      aria-hidden="true"
-      style={{ display: "block", borderRadius: Math.max(4, Math.round(size * 0.22)), objectFit: "cover" }}
+      alt="ABHIBHI DEVELOPERS"
+      style={{ display: "block", borderRadius: Math.max(5, Math.round(size * 0.22)), objectFit: "cover", flex: "0 0 auto" }}
     />
   );
 }

@@ -1,4 +1,4 @@
-import { auth } from "@clerk/nextjs/server";
+import { auth, currentUser } from "@clerk/nextjs/server";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { updateRequestContext } from "@getlayers/observability";
@@ -26,8 +26,24 @@ export async function getAuthContext(): Promise<AuthContext> {
     const clerkUserId = session.userId;
     if (!clerkUserId) throw new AppError("UNAUTHENTICATED", "Sign in to continue.", 401);
     const claims = (session.sessionClaims ?? {}) as Record<string, any>;
-    const email: string = String(claims.email ?? claims.primary_email ?? `${clerkUserId}@clerk.local`);
-    const displayName: string = String(claims.name ?? claims.full_name ?? [claims.first_name, claims.last_name].filter(Boolean).join(" ") ?? "Creator").trim() || "Creator";
+    const claimEmail = typeof claims.email === "string" && claims.email.trim()
+      ? claims.email.trim()
+      : typeof claims.primary_email === "string" && claims.primary_email.trim()
+        ? claims.primary_email.trim()
+        : null;
+    const clerkUser = claimEmail ? null : await currentUser().catch(() => null);
+    const clerkPrimaryEmail = clerkUser
+      ? (clerkUser.emailAddresses?.find((entry) => entry.id === clerkUser.primaryEmailAddressId)?.emailAddress
+        ?? clerkUser.emailAddresses?.[0]?.emailAddress
+        ?? null)
+      : null;
+    const email: string = String(claimEmail ?? clerkPrimaryEmail ?? `${clerkUserId}@clerk.local`);
+    const clerkFullName = clerkUser ? [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(" ").trim() : "";
+    const displayName: string = String(
+      claims.name
+        ?? claims.full_name
+        ?? ([claims.first_name, claims.last_name].filter(Boolean).join(" ") || clerkFullName || "Creator"),
+    ).trim() || "Creator";
     const clerkOrgId: string = session.orgId ?? `personal:${clerkUserId}`;
     const orgName: string = session.orgId ? String(claims.org_name ?? claims.organization?.name ?? "My workspace") : `${displayName.split(" ")[0]}'s workspace`;
     const roleFromClerk = session.orgRole;
@@ -38,7 +54,7 @@ export async function getAuthContext(): Promise<AuthContext> {
       clerkUserId,
       email,
       displayName,
-      avatarUrl: claims.image_url ?? null,
+      avatarUrl: claims.image_url ?? clerkUser?.imageUrl ?? null,
       clerkOrgId,
       orgName,
       role,

@@ -77,9 +77,9 @@ export async function sendTransactionalEmail(
   return { delivered: true, simulated: false };
 }
 
-export async function deliverBillingVerificationEmail(input: { to: string; code: string; expiresAt: string }): Promise<void> {
+export async function deliverBillingVerificationEmail(input: { to: string; code: string; expiresAt: string }): Promise<TransactionalEmailResult> {
   const content = buildBillingVerificationEmail({ code: input.code, expiresAt: input.expiresAt, appUrl: appUrl() });
-  await sendTransactionalEmail({
+  return sendTransactionalEmail({
     to: input.to,
     subject: content.subject,
     text: content.text,
