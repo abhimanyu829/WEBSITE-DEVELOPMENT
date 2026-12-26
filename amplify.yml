@@ -1,0 +1,36 @@
+version: 1
+applications:
+  - appRoot: platform/apps/web
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - nvm install 22
+            - nvm use 22
+            - corepack enable
+            - corepack prepare pnpm@10.32.1 --activate
+            - cd ../..
+            - pnpm install --frozen-lockfile
+            - cd apps/web
+            # Enforce production mode during build (never dev/demo fallback)
+            - export NODE_ENV=production
+            - export ALLOW_DEMO_MODE=false
+            # Persist Amplify Console env vars into .env.production for Next.js SSR runtime
+            - rm -f .env.production
+            - env | grep -E '^(NEXT_PUBLIC_|CLERK_|SUPABASE_|RAZORPAY_|MCP_|PREVIEW_|CRON_|UPSTASH_|ADMIN_EMAIL_ALLOWLIST|PLATFORM_|SECURITY_ADMIN_EMAILS|BILLING_EMAIL_|TRANSACTIONAL_EMAIL_|DEFAULT_DEPLOY_PROVIDER|CUSTOM_DOMAIN_CNAME_TARGET|VERCEL_|CONNECTOR_|CLOUDFLARE_|NAMECHEAP_|ACME_|AGENT_|SANDBOX_|SENTRY_|LOG_LEVEL|SERVICE_NAME)' >> .env.production || true
+            - echo "NODE_ENV=production" >> .env.production
+            - echo "ALLOW_DEMO_MODE=false" >> .env.production
+            - chmod 600 .env.production
+        build:
+          commands:
+            - cd ../..
+            - pnpm --filter @getlayers/web build
+      artifacts:
+        baseDirectory: .next
+        files:
+          - "**/*"
+      cache:
+        paths:
+          - .next/cache/**/*
+          - ../../node_modules/**/*
+          - ../../.pnpm-store/**/*
