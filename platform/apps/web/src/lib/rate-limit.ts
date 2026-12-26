@@ -22,10 +22,10 @@ async function upstashRateLimit(key: string, limit: number, windowMs: number): P
   if (!url || !token) return null;
   const script = "local c = redis.call('INCR', KEYS[1]); if c == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end; return {c, redis.call('PTTL', KEYS[1])}";
   try {
-    const response = await fetch(`${url.replace(/\/$/, "")}/eval`, {
+    const response = await fetch(url.replace(/\/$/, ""), {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify([script, 1, key, String(windowMs)]),
+      body: JSON.stringify(["EVAL", script, "1", key, String(windowMs)]),
       signal: AbortSignal.timeout(3000),
     });
     if (!response.ok) return null;
