@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { requireAuthContext } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { requestTerminalExecution } from "@/features/terminal/terminal";
 
 export const dynamic = "force-dynamic";
@@ -27,6 +28,7 @@ const schema = z.object({
 export async function POST(request: Request) {
   try {
     const auth = await requireAuthContext();
+    await enforceRateLimit(`terminal-req:${auth.orgId}:${auth.userId}`, 30, 60_000, "Too many terminal requests. Wait a moment and try again.");
     const raw = await readJson(request, schema);
     const result = await requestTerminalExecution({ auth, rawRequest: { ...raw, envProfile: raw.envProfile ?? "sandbox" } });
     return jsonOk({ request: result }, 201);

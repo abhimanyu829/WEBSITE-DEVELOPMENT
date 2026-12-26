@@ -111,6 +111,11 @@ const webEnvSchema = z
     AGENT_MODEL_PROVIDER_MODEL: optionalString,
     AGENT_MODEL_MAX_OUTPUT_TOKENS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(256).max(32000).optional()),
 
+    // Secure Billing Profile Gate + invoices transactional email (optional; simulated in demo)
+    BILLING_EMAIL_WEBHOOK_URL: optionalUrl,
+    BILLING_EMAIL_WEBHOOK_TOKEN: optionalString,
+    BILLING_EMAIL_FROM: optionalString,
+
     // Observability
     LOG_LEVEL: z.preprocess(emptyToUndefined, z.enum(["debug", "info", "warn", "error"]).default("info")),
     SERVICE_NAME: z.preprocess(emptyToUndefined, z.string().default("getlayers-web")),
@@ -125,7 +130,7 @@ const webEnvSchema = z
     VERCEL_GIT_COMMIT_SHA: optionalString,
   })
   .superRefine((value, ctx) => {
-    const demoAllowed = value.ALLOW_DEMO_MODE ?? value.NODE_ENV !== "production";
+    const demoAllowed = value.ALLOW_DEMO_MODE ?? (value.NODE_ENV === "development" || value.NODE_ENV === "test");
     if (demoAllowed) return;
     const required: Array<[keyof typeof value, string]> = [
       ["NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "required outside demo mode"],
@@ -152,7 +157,7 @@ const webEnvSchema = z
     }
   })
   .transform((value) => {
-    const isDemoMode = value.ALLOW_DEMO_MODE ?? value.NODE_ENV !== "production";
+    const isDemoMode = value.ALLOW_DEMO_MODE ?? (value.NODE_ENV === "development" || value.NODE_ENV === "test");
     const supabaseUrl = value.SUPABASE_URL ?? value.NEXT_PUBLIC_SUPABASE_URL;
     return {
       nodeEnv: value.NODE_ENV,
@@ -217,6 +222,9 @@ const webEnvSchema = z
       agentModelProviderName: value.AGENT_MODEL_PROVIDER_NAME ?? "openai-compatible",
       agentModelProviderModel: value.AGENT_MODEL_PROVIDER_MODEL,
       agentModelMaxOutputTokens: value.AGENT_MODEL_MAX_OUTPUT_TOKENS ?? 4000,
+      billingEmailWebhookUrl: value.BILLING_EMAIL_WEBHOOK_URL,
+      billingEmailWebhookToken: value.BILLING_EMAIL_WEBHOOK_TOKEN,
+      billingEmailFrom: value.BILLING_EMAIL_FROM,
       logLevel: value.LOG_LEVEL,
       serviceName: value.SERVICE_NAME,
       sentryDsn: value.SENTRY_DSN,

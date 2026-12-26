@@ -22,7 +22,10 @@ async function run(request: Request) {
       try {
         const payload = (entry.payload ?? {}) as JsonObject;
         if (entry.provider === "razorpay") {
-          await applyRazorpayWebhook(String(payload.event ?? "unknown"), entry.event_id, payload);
+          const rawPayload = payload.payload && typeof payload.payload === "object" && "payload" in (payload.payload as Record<string, unknown>)
+            ? payload.payload
+            : payload;
+          await applyRazorpayWebhook(String(payload.event ?? "unknown"), entry.event_id, rawPayload);
         } else if (entry.provider === "clerk") {
           const eventType = String(payload.event ?? "unknown");
           const data = (payload.data && typeof payload.data === "object" ? payload.data : {}) as JsonObject;

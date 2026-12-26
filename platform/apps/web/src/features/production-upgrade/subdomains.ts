@@ -186,13 +186,20 @@ async function updateHostnameDnsAndRoute(input: {
   const store = getStore();
   const oldHost = input.oldFullDomain.toLowerCase();
   const newHost = validateTunnelHostname(input.newFullDomain);
-  const [routeRows, dnsRows, tunnels] = await Promise.all([
+  const [routeRows, dnsRows, tunnels, newHostRoutes, newHostDns] = await Promise.all([
     store.list<Record<string, unknown>>("cloudflare_tunnel_routes", { hostname: oldHost }, { limit: 20 }),
     store.list<Record<string, unknown>>("cloudflare_tunnel_dns_records", { hostname: oldHost }, { limit: 20 }),
     store.list<Record<string, unknown>>("cloudflare_tunnels", {}, { limit: 100 }),
+    store.list<Record<string, unknown>>("cloudflare_tunnel_routes", { hostname: newHost }, { limit: 20 }),
+    store.list<Record<string, unknown>>("cloudflare_tunnel_dns_records", { hostname: newHost }, { limit: 20 }),
   ]);
   const route = routeRows[0];
   const dns = dnsRows[0];
+  // Always check cross-tenant conflicts on the new hostname, even when no old route/DNS exists.
+  const routeConflict = newHostRoutes.find((candidate) => !route || String(candidate.id) !== String(route.id));
+  if (routeConflict) throw new AppError("CONFLICT", "The new hostname already has a tunnel route.", 409, { code: "HOSTNAME_TAKEN" });
+  const dnsConflict = newHostDns.find((candidate) => !dns || String(candidate.id) !== String(dns.id));
+  if (dnsConflict) throw new AppError("CONFLICT", "The new hostname already has a DNS record.", 409, { code: "HOSTNAME_TAKEN" });
   if (!route && !dns) return { routeUpdated: false, dnsUpdated: false };
   const tunnelRow = route
     ? tunnels.find((t) => String(t.id) === String(route.tunnel_id)) ?? tunnels.find((t) => String(t.tunnel_id) === String(route.tunnel_id))
@@ -202,24 +209,17 @@ async function updateHostnameDnsAndRoute(input: {
   if (!tunnelRow) throw new AppError("PROVIDER_NOT_CONFIGURED", "Tunnel for this subdomain is missing.", 503, { code: "PROVIDER_NOT_CONFIGURED" });
   const tunnelExternalId = String(tunnelRow.tunnel_id);
   const manager = dnsManager(input.deps);
-  // Reserve/check the new hostname across every tunnel route and DNS record
-  // BEFORE mutating Cloudflare, otherwise a conflict error would leave the
-  // victim hostname pointing at the attacker's tunnel.
-  const [newHostRoutes, newHostDns] = await Promise.all([
-    store.list<Record<string, unknown>>("cloudflare_tunnel_routes", { hostname: newHost }, { limit: 20 }),
-    store.list<Record<string, unknown>>("cloudflare_tunnel_dns_records", { hostname: newHost }, { limit: 20 }),
-  ]);
-  const routeConflict = newHostRoutes.find((candidate) => !route || String(candidate.id) !== String(route.id));
-  if (routeConflict) throw new AppError("CONFLICT", "The new hostname already has a tunnel route.", 409, { code: "HOSTNAME_TAKEN" });
-  const dnsConflict = newHostDns.find((candidate) => !dns || String(candidate.id) !== String(dns.id));
-  if (dnsConflict) throw new AppError("CONFLICT", "The new hostname already has a DNS record.", 409, { code: "HOSTNAME_TAKEN" });
   // Create/update the new CNAME and sync tunnel ingress BEFORE deleting the old DNS record,
   // so a failure in either step never orphans the live hostname.
   const cname = await manager.createCname({ hostname: newHost, tunnelId: tunnelExternalId });
   const otherRoutes = (await store.list<Record<string, unknown>>("cloudflare_tunnel_routes", { tunnel_id: route?.tunnel_id ?? dns?.tunnel_id, status: "active" }, { limit: 1000 }))
     .filter((row) => String(row.hostname).toLowerCase() !== oldHost)
     .map((row) => ({ hostname: String(row.hostname), originService: String(row.origin_service) }));
-  const originService = String(route?.origin_service ?? otherRoutes[0]?.originService ?? "http://localhost:3000");
+  // Never fall back to another tenant's originService when updating a route hostname.
+  if (!route?.origin_service) {
+    throw new AppError("CONFLICT", "Tunnel route origin is missing; re-provision this route before renaming.", 409, { code: "ROUTE_ORIGIN_MISSING" });
+  }
+  const originService = String(route.origin_service);
   await tunnelConfigManager(input.deps).syncIngress({
     tunnelId: tunnelExternalId,
     routes: [...otherRoutes, { hostname: newHost, originService }],

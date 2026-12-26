@@ -160,6 +160,78 @@ export const aiEditPlanSchema = z.object({
   operations: z.array(aiOperationSchema).max(12),
 });
 
+// Secure Billing Profile Gate + Invoice System schemas (additive).
+export const BILLING_PHONE_REGEX = /^\+?[1-9]\d{6,14}$/;
+
+export const billingProfileInputSchema = z.object({
+  full_name: z.string().trim().min(2, "Full name is required.").max(120),
+  billing_email: z.string().trim().toLowerCase().email("Enter a valid billing email.").max(254),
+  company: z.string().trim().max(160).optional().nullable(),
+  company_name: z.string().trim().max(160).optional().nullable(),
+  gstin: z.string().trim().toUpperCase().max(30).optional().nullable(),
+  tax_id: z.string().trim().toUpperCase().max(30).optional().nullable(),
+  street: z.string().trim().min(3, "Street address is required.").max(200),
+  address_line1: z.string().trim().max(200).optional().nullable(),
+  city: z.string().trim().min(2, "City is required.").max(100),
+  state: z.string().trim().min(2, "State is required.").max(100),
+  state_code: z.string().trim().max(4).optional().nullable(),
+  postal_code: z.string().trim().min(3, "Postal code is required.").max(16),
+  country: z.string().trim().min(2).max(2).transform((value) => value.toUpperCase()).default("IN"),
+  phone: z
+    .string()
+    .trim()
+    .max(32)
+    .refine((value) => BILLING_PHONE_REGEX.test(value.replace(/[\s\-().]/g, "")), "Enter a valid international phone number (e.g. +919876543210)."),
+});
+
+export const billingEmailSendSchema = z.object({
+  email: z.string().trim().toLowerCase().email().max(254).optional(),
+});
+
+export const billingEmailVerifySchema = z.object({
+  code: z.string().trim().min(1).max(16),
+});
+
+export const companyBillingSettingsSchema = z.object({
+  legal_name: z.string().trim().min(2).max(200),
+  company_name: z.string().trim().min(2).max(200),
+  address_line1: z.string().trim().max(240).optional().nullable(),
+  address_line2: z.string().trim().max(240).optional().nullable(),
+  city: z.string().trim().max(100).optional().nullable(),
+  state: z.string().trim().max(100).optional().nullable(),
+  state_code: z.string().trim().max(4).optional().nullable(),
+  postal_code: z.string().trim().max(16).optional().nullable(),
+  country: z.string().trim().min(2).max(2).transform((value) => value.toUpperCase()).optional(),
+  gstin: z.string().trim().toUpperCase().max(30).optional().nullable(),
+  pan: z.string().trim().toUpperCase().max(20).optional().nullable(),
+  support_email: z.string().trim().email().max(254).optional().nullable().or(z.literal("")),
+  billing_email: z.string().trim().email().max(254).optional().nullable().or(z.literal("")),
+  phone: z.string().trim().max(32).optional().nullable(),
+  invoice_prefix: z.string().trim().regex(/^[A-Z0-9]{2,8}$/, "Invoice prefix must be 2-8 uppercase letters or digits.").optional(),
+  default_currency: z.string().trim().min(3).max(3).transform((value) => value.toUpperCase()).optional(),
+  default_gst_rate: z.coerce.number().min(0).max(100).optional(),
+  invoice_terms: z.string().trim().max(2000).optional().nullable(),
+  bank_name: z.string().trim().max(160).optional().nullable(),
+  bank_account: z.string().trim().max(60).optional().nullable(),
+  ifsc: z.string().trim().max(20).optional().nullable(),
+  invoice_footer: z.string().trim().max(500).optional().nullable(),
+});
+
+export const invoiceVoidSchema = z.object({
+  reason: z.string().trim().min(4).max(500),
+  breakGlassRequestId: z.string().trim().min(4).max(120),
+});
+
+export const invoiceRefundSchema = z.object({
+  reason: z.string().trim().min(4).max(500),
+  breakGlassRequestId: z.string().trim().min(4).max(120),
+  amount: z.coerce.number().positive().optional(),
+});
+
+export const invoiceEmailSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
+});
+
 export type TemplateCreateInput = z.infer<typeof templateCreateSchema>;
 export type TemplateUpdateInput = z.infer<typeof templateUpdateSchema>;
 export type ModelConfigCreateInput = z.infer<typeof modelConfigCreateSchema>;

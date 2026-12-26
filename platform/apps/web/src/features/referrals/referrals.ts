@@ -62,7 +62,7 @@ async function getDefaultProgram(): Promise<ReferralProgramRow> {
 export async function ensureReferralCode(orgId: string, userId: string | null): Promise<ReferralCodeRow> {
   await ensureExtensionSeed();
   const store = getStore();
-  const existing = await store.getOne<ReferralCodeRow>("referral_codes", { org_id: orgId, user_id: userId ?? "" });
+  const existing = await store.getOne<ReferralCodeRow>("referral_codes", userId ? { org_id: orgId, user_id: userId } : { org_id: orgId });
   if (existing) return existing;
   const program = await getDefaultProgram();
   let code = shortCode();
@@ -285,6 +285,11 @@ export async function convertReferral(input: {
     attribution = await store.getOne<Record<string, unknown>>("referral_attributions", { id: attributed.attributionId }) ?? undefined;
   }
   if (!attribution) throw new AppError("NOT_FOUND", "No active referral attribution exists for this workspace.", 404);
+  // Atomically claim the pending attribution before creating conversion/rewards (prevents concurrent double-pay).
+  const claimedAttr = await store.updateRows("referral_attributions", { id: attribution.id, status: "pending" }, { status: "converting" });
+  if (claimedAttr.length === 0) {
+    throw new AppError("CONFLICT", "Referral attribution has already been converted.", 409);
+  }
   const codeRow = await store.getOne<ReferralCodeRow>("referral_codes", { code: String(attribution.code) });
   if (!codeRow) throw new AppError("NOT_FOUND", "Referral code not found.", 404);
   const program = (await store.getOne<ReferralProgramRow>("referral_programs", { id: codeRow.program_id ?? LOCAL_REFERRAL_PROGRAM })) ?? (await getDefaultProgram());
@@ -428,28 +433,23 @@ export interface ReferralDashboard {
 export async function getReferralDashboard(orgId: string, userId: string | null): Promise<ReferralDashboard> {
   const code = await ensureReferralCode(orgId, userId);
   const store = getStore();
-  const [clicks, conversions, rewards] = await Promise.all([
+  // Scope strictly to codes/attributions/rewards belonging to this workspace org.
+  const [clicks, orgCodes, orgRewards] = await Promise.all([
     store.list("referral_click_events", { code: code.code }, { limit: 1000 }),
-    store.list<Record<string, unknown>>("referral_conversions", { referrer_user_id: userId ?? "" }, { orderBy: "created_at", ascending: false, limit: 100 }),
-    store.list<Record<string, unknown>>("referral_rewards", { beneficiary_user_id: userId ?? "" }, { orderBy: "created_at", ascending: false, limit: 100 }),
+    store.list<ReferralCodeRow>("referral_codes", { org_id: orgId }),
+    store.list<Record<string, unknown>>("referral_rewards", { org_id: orgId }, { orderBy: "created_at", ascending: false, limit: 100 }),
   ]);
-  // Conversions live in the referred workspace's org scope; only include
-  // conversions whose attribution belongs to a code owned by this org, and
-  // project minimal status fields to the dashboard.
-  const orgCodes = await store.list<ReferralCodeRow>("referral_codes", { org_id: orgId });
   const orgCodeSet = new Set(orgCodes.map((row) => row.code));
   const attributionLists = await Promise.all(
-    [...orgCodeSet].map((code) => store.list<Record<string, unknown>>("referral_attributions", { code }, { orderBy: "created_at", ascending: false, limit: 200 })),
+    [...orgCodeSet].map((c) => store.list<Record<string, unknown>>("referral_attributions", { code: c }, { orderBy: "created_at", ascending: false, limit: 200 })),
   );
   const attributions = attributionLists.flat();
   const attributionIds = Array.from(new Set(attributions.map((row) => String(row.id)).filter(Boolean)));
   const conversionLists = await Promise.all(
     attributionIds.map((attributionId) => store.list<Record<string, unknown>>("referral_conversions", { attribution_id: attributionId }, { orderBy: "created_at", ascending: false, limit: 50 })),
   );
-  const attributedConversions = conversionLists.flat();
-  const merged = [...attributedConversions, ...conversions.filter((row) => !attributedConversions.some((c) => c.id === row.id) && row.referrer_user_id === userId)];
-  const orgRewards = await store.list<Record<string, unknown>>("referral_rewards", { org_id: orgId }, { orderBy: "created_at", ascending: false, limit: 100 });
-  const allRewards = [...rewards, ...orgRewards.filter((row) => !rewards.some((r) => r.id === row.id))];
+  const merged = conversionLists.flat();
+  const allRewards = orgRewards;
   const recentConversions = merged.slice(0, 25).map((row) => ({
     id: row.id ?? null,
     status: row.status ?? "pending",
@@ -457,13 +457,21 @@ export async function getReferralDashboard(orgId: string, userId: string | null)
     currency: row.currency ?? "INR",
     createdAt: row.created_at ?? null,
   }));
+  const safeRewards = allRewards.map((row) => ({
+    id: row.id ?? null,
+    reward_type: row.reward_type ?? null,
+    amount: Number(row.amount ?? 0),
+    currency: row.currency ?? "INR",
+    status: row.status ?? "pending",
+    created_at: row.created_at ?? null,
+  }));
   return {
     code,
     clicks: clicks.length,
     conversions: merged.filter((row) => row.status === "approved").length,
     pendingConversions: merged.filter((row) => row.status === "pending" || row.status === "held").length,
     totalRewardCredits: allRewards.filter((row) => row.reward_type === "credits" && row.status === "paid").reduce((sum, row) => sum + Number(row.amount ?? 0), 0),
-    rewards: allRewards,
+    rewards: safeRewards,
     recentConversions,
   };
 }

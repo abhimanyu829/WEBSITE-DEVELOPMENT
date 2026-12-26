@@ -268,9 +268,11 @@ function digest(value: string): string {
 }
 
 function loadVaultKey(version = 1): Buffer {
-  const versionSpecific = version > 1 ? readEnv(`CONNECTOR_VAULT_KEY_V${version}`) : undefined;
-  const raw = versionSpecific ?? readEnv("CONNECTOR_VAULT_KEY");
-  if (!raw) throw new AppError("CONNECTOR_NOT_CONFIGURED", "Connector vault key is not configured. Set CONNECTOR_VAULT_KEY.", 503);
+  const raw = version > 1 ? readEnv(`CONNECTOR_VAULT_KEY_V${version}`) : (readEnv("CONNECTOR_VAULT_KEY") ?? readEnv("CONNECTOR_VAULT_KEY_V1"));
+  if (!raw) {
+    const keyName = version > 1 ? `CONNECTOR_VAULT_KEY_V${version}` : "CONNECTOR_VAULT_KEY";
+    throw new AppError("CONNECTOR_NOT_CONFIGURED", `Connector vault key ${keyName} is not configured.`, 503);
+  }
   let buffer: Buffer;
   try {
     buffer = Buffer.from(raw, "base64");
@@ -421,7 +423,10 @@ export async function rotateVaultRecord(input: { orgId: string; recordId: string
     rotated_from: row.id,
     rotated_at: now,
   }))[0];
-  await store.updateRows("connector_vault_key_metadata", { key_version: Number(row.key_version) }, { status: "rotated", rotated_at: now });
+  const remainingOnOldKey = await store.list<Record<string, unknown>>("connector_vault_records", { key_version: Number(row.key_version), status: "active" }, { limit: 1 });
+  if (remainingOnOldKey.length === 0) {
+    await store.updateRows("connector_vault_key_metadata", { key_version: Number(row.key_version) }, { status: "rotated", rotated_at: now });
+  }
   await auditVault({ orgId: input.orgId, actorUserId: input.actorUserId, action: "gateway.vault.key_rotated", recordId: input.recordId, service: String(row.service), alias: String(row.alias), metadata: { fromKeyVersion: Number(row.key_version), toKeyVersion: input.newKeyVersion, keyId: newMaterial.keyId } });
   await insertGatewayEvent({ orgId: input.orgId, serviceKey: String(row.service), eventType: "vault.key_rotated", detail: { recordId: input.recordId, fromKeyVersion: Number(row.key_version), toKeyVersion: input.newKeyVersion } });
   return updated ?? row;
@@ -875,15 +880,18 @@ function validateCustomBaseUrl(raw: string): { baseUrl: string; host: string } {
   if (url.username || url.password || url.search || url.hash) {
     throw new AppError("VALIDATION_ERROR", "Custom connector baseUrl cannot include credentials, query or fragment.", 400);
   }
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   const blocked =
-    /^(localhost|0\.0\.0\.0|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/i.test(host) ||
-    host === "::1" ||
-    /^(fc|fd|fe80|ff)/i.test(host) && host.includes(":") ||
+    /^(localhost|0\.|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/i.test(host) ||
+    host === "::1" || host === "::" ||
+    (host.includes(":") && (/^(fc|fd|fe[89ab]|ff|::ffff:|::\d|::[0-9a-f]{1,4}:|64:ff9b|2001:db8|2001:0?:|2002:|100::)/i.test(host) || !/^[23][0-9a-f]{3}:/i.test(host))) ||
     /(^|\.)(internal|local|localhost)$/i.test(host) ||
+    host === "metadata" ||
+    host === "metadata.azure.com" ||
     /^metadata\./i.test(host) ||
     /^\d+$/.test(host) ||
-    /^0x[0-9a-f]+$/i.test(host);
+    /^0x[0-9a-f]+$/i.test(host) ||
+    /^0\d+\./.test(host);
   if (blocked) throw new AppError("VALIDATION_ERROR", "Custom connector baseUrl cannot target private, loopback, link-local or metadata addresses.", 400);
   return { baseUrl: url.toString().replace(/\/$/, ""), host };
 }
@@ -1023,8 +1031,7 @@ export async function createCustomMcpServer(input: {
   assertFeature?: (featureKey: string) => Promise<void>;
 }): Promise<Record<string, unknown>> {
   if (input.assertFeature) await input.assertFeature(CONNECTOR_FEATURES.custom);
-  const url = new URL(input.serverUrl);
-  if (url.protocol !== "https:") throw new AppError("VALIDATION_ERROR", "Custom MCP server URL must use https.", 400);
+  const { baseUrl } = validateCustomBaseUrl(input.serverUrl);
   const store = getStore();
   const existing = await store.getOne<Record<string, unknown>>("custom_mcp_servers", { org_id: input.orgId, key: input.key });
   if (existing) throw new AppError("CONFLICT", "Custom MCP server key already exists.", 409);
@@ -1032,7 +1039,7 @@ export async function createCustomMcpServer(input: {
     org_id: input.orgId,
     key: input.key.trim().toLowerCase(),
     name: input.name.trim(),
-    server_url: input.serverUrl,
+    server_url: baseUrl,
     transport: input.transport ?? "streamable_http",
     auth_type: input.authType ?? "api_key",
     tools: input.tools ?? [],

@@ -31,6 +31,8 @@ import { PlatformAdminOnly } from "./platform-admin-only";
 const navItems = [
   { href: "/dashboard", label: "Projects", icon: LayoutDashboard, exact: true },
   { href: "/dashboard/billing", label: "Billing", icon: ReceiptIndianRupee },
+  { href: "/dashboard/billing-profile", label: "Billing profile", icon: Settings2 },
+  { href: "/dashboard/invoices", label: "Invoices", icon: ReceiptIndianRupee },
   { href: "/dashboard/credits", label: "Credits", icon: Wallet },
   { href: "/dashboard/rewards", label: "Rewards", icon: Gift },
   { href: "/dashboard/referrals", label: "Referrals", icon: Users },

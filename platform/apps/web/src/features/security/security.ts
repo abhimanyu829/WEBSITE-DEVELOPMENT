@@ -333,7 +333,7 @@ export async function getSecurityOverview(): Promise<Record<string, unknown>> {
   const activeRuns = runs.filter((r) => ["queued", "running", "awaiting_approval"].includes(String(r.execution_status)));
   const activeTerminals = terminals.filter((t) => ["queued", "running", "awaiting_approval"].includes(String(t.status)));
   const activeWorkspaces = workspaces.filter((w) => ["PROVISIONING", "READY", "ACTIVE", "DEGRADED", "RESTRICTED"].includes(String(w.status)));
-  const blockedCommands = terminals.filter((t) => ["denied", "blocked"].includes(String(t.status))) .length + events.filter((e) => ["terminal.blocked", "terminal.requested.blocked"].includes(String(e.event_type)) || e.policy_result === "denied").length;
+  const blockedCommands = terminals.filter((t) => ["denied", "blocked"].includes(String(t.status))).length + events.filter((e) => ["terminal.blocked", "terminal.requested.blocked"].includes(String(e.event_type)) || e.policy_result === "denied").length;
   const policyViolations = events.filter((e) => e.policy_result === "denied" || e.policy_result === "blocked").length;
   const networkViolations = events.filter((e) => e.category === "network_abuse" || /egress|network/i.test(String(e.event_type))).length;
   const failedAuth = events.filter((e) => /auth_failed|login_failed|authentication_failed/i.test(String(e.event_type))).length;
@@ -510,7 +510,7 @@ export async function listSecurityAudit(): Promise<Array<Record<string, unknown>
 export async function getSecurityPolicyView(): Promise<Record<string, unknown>> {
   await ensureAgentSeed();
   const store = getStore();
-    const [rules, settings, profiles, controls, thresholds, recipients, usageLimits] = await Promise.all([
+  const [rules, settings, profiles, controls, thresholds, recipients, usageLimits] = await Promise.all([
     store.list<Record<string, unknown>>("security_response_rules", {}, { orderBy: "priority", ascending: true, limit: 100 }),
     store.list<Record<string, unknown>>("security_policy_settings", {}, { orderBy: "key", ascending: true, limit: 100 }),
     store.list<Record<string, unknown>>("terminal_execution_profiles", {}, { orderBy: "priority", ascending: true, limit: 100 }),

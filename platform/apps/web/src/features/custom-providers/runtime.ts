@@ -316,7 +316,7 @@ export async function runCustomProviderAgentModel(input: {
       ...(input.deps ? { deps: input.deps } : {}),
     });
   } catch (error) {
-    if (error instanceof AppError && error.code === "RATE_LIMITED") throw error;
+    if (error instanceof AppError && (error.code === "RATE_LIMITED" || error.code === "FEATURE_RESTRICTED")) throw error;
     return null;
   }
   let parsed: { summary?: string; toolCalls?: Array<{ tool?: string; args?: Record<string, unknown> }> };

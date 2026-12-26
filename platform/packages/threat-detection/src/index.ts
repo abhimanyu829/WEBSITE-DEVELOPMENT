@@ -49,8 +49,10 @@ export function detectEvent(input: SecurityDetectionInput): SecurityDetection {
 
   const signals: string[] = [];
   let score = 0;
-  let confidence = typeof input.confidence === "number" && Number.isFinite(input.confidence) ? input.confidence : 0.6;
-  const matched = PROHIBITED_PATTERNS.find((pattern) => pattern.test(text));
+  const rawConf = typeof input.confidence === "number" && Number.isFinite(input.confidence) ? input.confidence : 0.6;
+  let confidence = Math.min(1, Math.max(0, rawConf));
+  const normalizedText = text.replace(/\\u002f/gi, "/").replace(/\\u002e/gi, ".").replace(/\/\.\//g, "/");
+  const matched = PROHIBITED_PATTERNS.find((pattern) => pattern.test(normalizedText));
   if (matched) {
     signals.push(`matched:${matched.source.slice(0, 40)}`);
     score += 80;
@@ -59,12 +61,12 @@ export function detectEvent(input: SecurityDetectionInput): SecurityDetection {
   if (/denied|blocked|deny|violation|restricted|failed/.test(`${input.policyResult ?? ""} ${input.eventType}`)) {
     signals.push("policy_denied");
     score += 25;
+    confidence = Math.max(confidence, 0.6);
   }
   if (signals.includes("policy_denied")) score += 5;
-  // Never allow untrusted detail.severity to jump confidence or auto-contain.
-  // Preserve bounded score hints ("high" -> human review restrict, never auto-contain).
-  if (/high/.test(severityHint ?? "")) score += 45;
-  else if (/low/.test(severityHint ?? "")) score += 10;
+  // Exact-match severityHint only; never allow untrusted detail.severity to raise confidence/auto-contain.
+  if (severityHint === "high") score += 45;
+  else if (severityHint === "low") score += 10;
   else if (severityHint) signals.push(`hint:${severityHint.slice(0, 20)}`);
 
   let severity: SecuritySeverity = "informational";
@@ -116,8 +118,10 @@ export function scoreEvent(input: RiskScoreInput): RiskAssessment {
   const repeated = Math.max(0, input.repeatedCategoryCount ?? 0);
   let score = SEVERITY_RANK[detection.severity] * 30 + Math.round(detection.confidence * 10);
   const signals = [...detection.signals];
+  let confidence = detection.confidence;
   if (recentDenied >= 10) {
     score = Math.max(score, 90);
+    confidence = Math.max(confidence, 0.85);
     signals.push("denied_commands_ge_10_in_1m");
   } else if (recentDenied >= 3) {
     score = Math.max(score, 55);
@@ -137,7 +141,7 @@ export function scoreEvent(input: RiskScoreInput): RiskAssessment {
   return {
     severity,
     riskScore: score,
-    confidence: detection.confidence,
+    confidence: Math.min(1, Math.max(0, Math.round(confidence * 1000) / 1000)),
     reason,
     recommendedResponse: severity === "critical" ? "auto_contain" : severity === "high" ? "restrict_and_investigate" : severity === "low" ? "record_and_monitor" : "log",
     signals,

@@ -468,6 +468,22 @@ export async function evaluateToolCallPolicy(input: ToolPolicyInput): Promise<To
   if (riskScore > payload.risk_ceiling) {
     return finish({ decision: "deny", reasonCode: "RISK_CEILING_EXCEEDED", reason: `Risk score ${riskScore} exceeds token ceiling ${payload.risk_ceiling}.`, tokenValid: true, tokenId, payload });
   }
+  const { verifyToolIntent } = await import("@getlayers/context-security");
+  const FILE_CONTENT_TOOLS = new Set([
+    "files.write",
+    "files.create",
+    "design.tokens.update",
+    "docs.write",
+    "database.migration.create",
+    "deploy.config.update",
+  ]);
+  const intentArgs = FILE_CONTENT_TOOLS.has(input.tool)
+    ? Object.fromEntries(Object.entries(input.args ?? {}).filter(([k]) => k !== "content"))
+    : (input.args ?? {});
+  const intent = verifyToolIntent({ tool: input.tool, args: intentArgs });
+  if (!intent.allowed) {
+    return finish({ decision: "deny", reasonCode: intent.code, reason: intent.reason, tokenValid: true, tokenId, payload });
+  }
   if (!input.approvedForHitl && toolRequiresHitl(input.tool, riskScore, input.requiresApproval)) {
     return finish({ decision: "require_approval", reasonCode: "HITL_REQUIRED", reason: `Tool \"${input.tool}\" requires human approval before execution.`, tokenValid: true, tokenId, payload });
   }

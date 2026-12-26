@@ -533,7 +533,7 @@ export async function handleConnectorWebhook(input: { provider: "github" | "stri
   return { accepted: true };
 }
 
-export async function createConnectorWorkflow(input: { orgId: string; name: string; trigger: JsonObject; steps: JsonObject[]; enabled?: boolean }): Promise<Record<string, unknown>> {
+export async function createConnectorWorkflow(input: { orgId: string; userId?: string | null; name: string; trigger: JsonObject; steps: JsonObject[]; enabled?: boolean }): Promise<Record<string, unknown>> {
   await ensureExtensionSeed();
   await checkFeature({ orgId: input.orgId, featureKey: "connector_workflows" });
   if (input.steps.length === 0) throw new AppError("VALIDATION_ERROR", "A workflow needs at least one step.", 400);
@@ -547,6 +547,9 @@ export async function createConnectorWorkflow(input: { orgId: string; name: stri
       (await store.getOne<Record<string, unknown>>("user_connector_connections", { id: connectionId, org_id: input.orgId })) ??
       (await store.getOne<Record<string, unknown>>("workspace_connector_connections", { id: connectionId, org_id: input.orgId }));
     if (!connection) throw new AppError("VALIDATION_ERROR", "Workflow step references a connection that does not exist.", 400);
+    if ("user_id" in connection && connection.user_id && (!input.userId || String(connection.user_id) !== input.userId)) {
+      throw new AppError("FORBIDDEN", "Workflow step cannot bind another user's personal connection.", 403);
+    }
     const providerKey = String(connection.provider_key ?? "");
     const adapter = getAdapter(providerKey);
     if (!adapter || !adapter.actions.includes(String(step.action ?? ""))) {

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError } from "@getlayers/shared";
 
-export const PRIVATE_STORAGE_BUCKETS = ["template-assets", "project-files", "deployment-artifacts"] as const;
+export const PRIVATE_STORAGE_BUCKETS = ["template-assets", "project-files", "deployment-artifacts", "invoices"] as const;
 export const PUBLIC_STORAGE_BUCKETS = ["thumbnails"] as const;
 export type StorageBucket = (typeof PRIVATE_STORAGE_BUCKETS)[number] | (typeof PUBLIC_STORAGE_BUCKETS)[number];
 

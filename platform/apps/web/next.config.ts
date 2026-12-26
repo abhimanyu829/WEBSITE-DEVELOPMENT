@@ -53,7 +53,12 @@ const nextConfig: NextConfig = {
           { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains; preload" },
           {
             key: "Content-Security-Policy",
-            value: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.clerk.accounts.dev https://*.clerk.com https://checkout.razorpay.com; connect-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://api.clerk.com https://api.razorpay.com https://*.supabase.co; frame-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://checkout.razorpay.com; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'",
+            value: (() => {
+              const isProd = process.env.NODE_ENV === "production";
+              const clerkDev = isProd ? "" : " https://*.clerk.accounts.dev";
+              const unsafeEval = isProd ? "" : " 'unsafe-eval'";
+              return `default-src 'self'; script-src 'self' 'unsafe-inline'${unsafeEval}${clerkDev} https://*.clerk.com https://checkout.razorpay.com; connect-src 'self'${clerkDev} https://*.clerk.com https://api.clerk.com https://api.razorpay.com https://lumberjack.razorpay.com https://*.supabase.co wss://*.supabase.co; frame-src 'self'${clerkDev} https://*.clerk.com https://checkout.razorpay.com https://api.razorpay.com; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self' blob:; worker-src 'self' blob:; form-action 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'`;
+            })(),
           },
         ],
       },

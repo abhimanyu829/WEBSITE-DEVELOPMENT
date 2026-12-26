@@ -10,7 +10,7 @@ export interface PropagationEntry {
 
 /** Phase 36-42 graph kill-switch confirmation (graph_thread_terminated within 5s SLA). */
 export interface GraphTerminationEvidence {
-  event: "graph_thread_terminated" | "not_applicable";
+  event: "graph_thread_terminated" | "not_applicable" | "failed";
   terminatedRunIds: string[];
   terminatedThreadIds: string[];
   withinSla: boolean;
@@ -112,16 +112,21 @@ export async function terminateAgent(options: EmergencyExecutionOptions): Promis
       return { status: "complete", detail: `${r.terminatedSessionIds.length} session(s) terminated` };
     }, subTimeout),
     track("agent_runtime", async () => {
-      const count = await port.cancelAgentRuns(scope);
-      let detail = `${count} run(s) cancelled`;
-      if (port.terminateGraphRuns) {
-        graphTermination = await port.terminateGraphRuns(scope);
-        if (graphTermination.terminatedThreadIds.length > 0 || graphTermination.event === "graph_thread_terminated") {
-          detail += `; ${graphTermination.terminatedThreadIds.length} graph thread(s) terminated (${graphTermination.event})`;
+      try {
+        const count = await port.cancelAgentRuns(scope);
+        let detail = `${count} run(s) cancelled`;
+        if (port.terminateGraphRuns) {
+          graphTermination = await port.terminateGraphRuns(scope);
+          if (graphTermination.terminatedThreadIds.length > 0 || graphTermination.event === "graph_thread_terminated") {
+            detail += `; ${graphTermination.terminatedThreadIds.length} graph thread(s) terminated (${graphTermination.event})`;
+          }
+          if (graphTermination.event === "failed" || !graphTermination.withinSla) return { status: "failed", detail: `${detail}; graph termination missed 5s SLA` };
         }
-        if (!graphTermination.withinSla) return { status: "failed", detail: `${detail}; graph termination missed 5s SLA` };
+        return { status: "complete", detail };
+      } catch (err) {
+        if (port.terminateGraphRuns) graphTermination = { event: "failed", terminatedRunIds: [], terminatedThreadIds: [], withinSla: false };
+        throw err;
       }
-      return { status: "complete", detail };
     }, subTimeout),
     track("terminal_broker", async () => { const count = await port.cancelTerminalRequests(scope); return { status: "complete", detail: `${count} request(s) cancelled` }; }, subTimeout),
     track("workspace_runtime", async () => { const r = await port.destroyRuntime(scope); return { status: "complete", detail: `${r.destroyedWorkspaceIds.length} workspace(s) destroyed` }; }, subTimeout),
@@ -145,28 +150,36 @@ export async function forceLogout(options: EmergencyExecutionOptions): Promise<E
   const started = now();
   const scope = { orgId: options.orgId, userId: options.userId ?? null, editorSessionId: options.editorSessionId ?? null, reason: options.reason };
   const port = options.port;
-  const propagation: PropagationEntry[] = [];
   let graphTermination: GraphTerminationEvidence | undefined;
-  propagation.push(await track("bff", async () => { await port.revokeAuthorization(scope); const r = await port.terminateSessions(scope); return { status: "complete", detail: `${r.terminatedSessionIds.length} session(s) terminated` }; }));
-  propagation.push(await track("preview_stream", async () => { const count = await port.closePreviewSessions(scope); return { status: "complete", detail: `${count} preview(s) closed` }; }));
-  propagation.push(await track("terminal_broker", async () => { const count = await port.cancelTerminalRequests(scope); return { status: "complete", detail: `${count} request(s) cancelled` }; }));
-  propagation.push(await track("agent_runtime", async () => {
-    const count = await port.cancelAgentRuns(scope);
-    let detail = `${count} run(s) cancelled`;
-    if (port.terminateGraphRuns) {
-      graphTermination = await port.terminateGraphRuns(scope);
-      if (graphTermination.terminatedThreadIds.length > 0 || graphTermination.event === "graph_thread_terminated") detail += `; ${graphTermination.terminatedThreadIds.length} graph thread(s) terminated (${graphTermination.event})`;
-      if (!graphTermination.withinSla) return { status: "failed", detail: `${detail}; graph termination missed 5s SLA` };
-    }
-    return { status: "complete", detail };
-  }));
-  propagation.push(await track("workspace_runtime", async () => { const r = await port.destroyRuntime(scope); return { status: "complete", detail: `${r.destroyedWorkspaceIds.length} workspace(s) destroyed` }; }));
-  propagation.push(await track("mcp_server", async () => { const grants = await port.revokeGrants(scope); return { status: "complete", detail: `mcp ${grants.mcp}, connectors ${grants.connectors}` }; }));
-  propagation.push(await track("external_identity", async () => {
-    const tokens = await port.revokeTokens(scope);
-    if (!tokens.local) return { status: "failed", detail: "Local token revocation failed." };
-    return { status: tokens.external === "complete" ? "complete" : tokens.external === "not_applicable" ? "not_applicable" : "pending", ...(tokens.detail ? { detail: tokens.detail } : {}) };
-  }));
+  const slaMs = options.slaMs ?? 5000;
+  const subTimeout = Math.max(250, Math.min(slaMs, 4500));
+  const propagation = await Promise.all([
+    track("bff", async () => { await port.revokeAuthorization(scope); const r = await port.terminateSessions(scope); return { status: "complete", detail: `${r.terminatedSessionIds.length} session(s) terminated` }; }, subTimeout),
+    track("preview_stream", async () => { const count = await port.closePreviewSessions(scope); return { status: "complete", detail: `${count} preview(s) closed` }; }, subTimeout),
+    track("terminal_broker", async () => { const count = await port.cancelTerminalRequests(scope); return { status: "complete", detail: `${count} request(s) cancelled` }; }, subTimeout),
+    track("agent_runtime", async () => {
+      try {
+        const count = await port.cancelAgentRuns(scope);
+        let detail = `${count} run(s) cancelled`;
+        if (port.terminateGraphRuns) {
+          graphTermination = await port.terminateGraphRuns(scope);
+          if (graphTermination.terminatedThreadIds.length > 0 || graphTermination.event === "graph_thread_terminated") detail += `; ${graphTermination.terminatedThreadIds.length} graph thread(s) terminated (${graphTermination.event})`;
+          if (graphTermination.event === "failed" || !graphTermination.withinSla) return { status: "failed", detail: `${detail}; graph termination missed 5s SLA` };
+        }
+        return { status: "complete", detail };
+      } catch (err) {
+        if (port.terminateGraphRuns) graphTermination = { event: "failed", terminatedRunIds: [], terminatedThreadIds: [], withinSla: false };
+        throw err;
+      }
+    }, subTimeout),
+    track("workspace_runtime", async () => { const r = await port.destroyRuntime(scope); return { status: "complete", detail: `${r.destroyedWorkspaceIds.length} workspace(s) destroyed` }; }, subTimeout),
+    track("mcp_server", async () => { const grants = await port.revokeGrants(scope); return { status: "complete", detail: `mcp ${grants.mcp}, connectors ${grants.connectors}` }; }, subTimeout),
+    track("external_identity", async () => {
+      const tokens = await port.revokeTokens(scope);
+      if (!tokens.local) return { status: "failed", detail: "Local token revocation failed." };
+      return { status: tokens.external === "complete" ? "complete" : tokens.external === "not_applicable" ? "not_applicable" : "pending", ...(tokens.detail ? { detail: tokens.detail } : {}) };
+    }, subTimeout),
+  ]);
   return summarize("force_logout", options, propagation, started, now(), graphTermination);
 }
 
@@ -179,34 +192,42 @@ export async function suspendAccount(options: EmergencyExecutionOptions & { user
   const started = now();
   const scope = { orgId: options.orgId, userId: options.userId, editorSessionId: null, reason: options.reason };
   const port = options.port;
-  const propagation: PropagationEntry[] = [];
   let graphTermination: GraphTerminationEvidence | undefined;
-  propagation.push(await track("bff", async () => {
-    await port.revokeAuthorization(scope);
-    if (!port.suspendAccount) return { status: "failed", detail: "suspendAccount hook is not implemented" };
-    await port.suspendAccount({ orgId: options.orgId, userId: scope.userId, reason: options.reason });
-    const r = await port.terminateSessions(scope);
-    return { status: "complete", detail: `${r.terminatedSessionIds.length} session(s) terminated; data preserved` };
-  }));
-  propagation.push(await track("agent_runtime", async () => {
-    const count = await port.cancelAgentRuns(scope);
-    let detail = `${count} run(s) cancelled`;
-    if (port.terminateGraphRuns) {
-      graphTermination = await port.terminateGraphRuns(scope);
-      if (graphTermination.terminatedThreadIds.length > 0 || graphTermination.event === "graph_thread_terminated") detail += `; ${graphTermination.terminatedThreadIds.length} graph thread(s) terminated (${graphTermination.event})`;
-      if (!graphTermination.withinSla) return { status: "failed", detail: `${detail}; graph termination missed 5s SLA` };
-    }
-    return { status: "complete", detail };
-  }));
-  propagation.push(await track("terminal_broker", async () => { const count = await port.cancelTerminalRequests(scope); return { status: "complete", detail: `${count} request(s) cancelled` }; }));
-  propagation.push(await track("workspace_runtime", async () => { const r = await port.destroyRuntime(scope); return { status: "complete", detail: `${r.destroyedWorkspaceIds.length} workspace(s) destroyed` }; }));
-  propagation.push(await track("preview_stream", async () => { const count = await port.closePreviewSessions(scope); return { status: "complete", detail: `${count} preview(s) closed` }; }));
-  propagation.push(await track("mcp_server", async () => { const grants = await port.revokeGrants(scope); return { status: "complete", detail: `mcp ${grants.mcp}, connectors ${grants.connectors}` }; }));
-  propagation.push(await track("external_identity", async () => {
-    const tokens = await port.revokeTokens(scope);
-    if (!tokens.local) return { status: "failed", detail: "Local token revocation failed." };
-    return { status: tokens.external === "complete" ? "complete" : tokens.external === "not_applicable" ? "not_applicable" : "pending", ...(tokens.detail ? { detail: tokens.detail } : {}) };
-  }));
+  const slaMs = options.slaMs ?? 5000;
+  const subTimeout = Math.max(250, Math.min(slaMs, 4500));
+  const propagation = await Promise.all([
+    track("bff", async () => {
+      await port.revokeAuthorization(scope);
+      if (!port.suspendAccount) return { status: "failed", detail: "suspendAccount hook is not implemented" };
+      await port.suspendAccount({ orgId: options.orgId, userId: scope.userId, reason: options.reason });
+      const r = await port.terminateSessions(scope);
+      return { status: "complete", detail: `${r.terminatedSessionIds.length} session(s) terminated; data preserved` };
+    }, subTimeout),
+    track("agent_runtime", async () => {
+      try {
+        const count = await port.cancelAgentRuns(scope);
+        let detail = `${count} run(s) cancelled`;
+        if (port.terminateGraphRuns) {
+          graphTermination = await port.terminateGraphRuns(scope);
+          if (graphTermination.terminatedThreadIds.length > 0 || graphTermination.event === "graph_thread_terminated") detail += `; ${graphTermination.terminatedThreadIds.length} graph thread(s) terminated (${graphTermination.event})`;
+          if (graphTermination.event === "failed" || !graphTermination.withinSla) return { status: "failed", detail: `${detail}; graph termination missed 5s SLA` };
+        }
+        return { status: "complete", detail };
+      } catch (err) {
+        if (port.terminateGraphRuns) graphTermination = { event: "failed", terminatedRunIds: [], terminatedThreadIds: [], withinSla: false };
+        throw err;
+      }
+    }, subTimeout),
+    track("terminal_broker", async () => { const count = await port.cancelTerminalRequests(scope); return { status: "complete", detail: `${count} request(s) cancelled` }; }, subTimeout),
+    track("workspace_runtime", async () => { const r = await port.destroyRuntime(scope); return { status: "complete", detail: `${r.destroyedWorkspaceIds.length} workspace(s) destroyed` }; }, subTimeout),
+    track("preview_stream", async () => { const count = await port.closePreviewSessions(scope); return { status: "complete", detail: `${count} preview(s) closed` }; }, subTimeout),
+    track("mcp_server", async () => { const grants = await port.revokeGrants(scope); return { status: "complete", detail: `mcp ${grants.mcp}, connectors ${grants.connectors}` }; }, subTimeout),
+    track("external_identity", async () => {
+      const tokens = await port.revokeTokens(scope);
+      if (!tokens.local) return { status: "failed", detail: "Local token revocation failed." };
+      return { status: tokens.external === "complete" ? "complete" : tokens.external === "not_applicable" ? "not_applicable" : "pending", ...(tokens.detail ? { detail: tokens.detail } : {}) };
+    }, subTimeout),
+  ]);
   return summarize("suspend_account", options, propagation, started, now(), graphTermination);
 }
 
@@ -216,34 +237,42 @@ export async function isolateWorkspace(options: EmergencyExecutionOptions): Prom
   const started = now();
   const scope = { orgId: options.orgId, userId: options.userId ?? null, editorSessionId: options.editorSessionId ?? null, reason: options.reason };
   const port = options.port;
-  const propagation: PropagationEntry[] = [];
   let graphTermination: GraphTerminationEvidence | undefined;
-  propagation.push(await track("bff", async () => {
-    await port.revokeAuthorization(scope);
-    if (!port.isolateWorkspace) return { status: "failed", detail: "isolateWorkspace hook is not implemented" };
-    await port.isolateWorkspace({ orgId: options.orgId, reason: options.reason });
-    const r = await port.terminateSessions(scope);
-    return { status: "complete", detail: `${r.terminatedSessionIds.length} session(s) terminated; workspace quarantined` };
-  }));
-  propagation.push(await track("agent_runtime", async () => {
-    const count = await port.cancelAgentRuns(scope);
-    let detail = `${count} run(s) cancelled`;
-    if (port.terminateGraphRuns) {
-      graphTermination = await port.terminateGraphRuns(scope);
-      if (graphTermination.terminatedThreadIds.length > 0 || graphTermination.event === "graph_thread_terminated") detail += `; ${graphTermination.terminatedThreadIds.length} graph thread(s) suspended (${graphTermination.event})`;
-      if (!graphTermination.withinSla) return { status: "failed", detail: `${detail}; graph termination missed 5s SLA` };
-    }
-    return { status: "complete", detail };
-  }));
-  propagation.push(await track("terminal_broker", async () => { const count = await port.cancelTerminalRequests(scope); return { status: "complete", detail: `${count} request(s) cancelled` }; }));
-  propagation.push(await track("workspace_runtime", async () => { const r = await port.destroyRuntime(scope); return { status: "complete", detail: `${r.destroyedWorkspaceIds.length} workspace(s) destroyed; snapshot preserved` }; }));
-  propagation.push(await track("preview_stream", async () => { const count = await port.closePreviewSessions(scope); return { status: "complete", detail: `${count} preview(s) closed` }; }));
-  propagation.push(await track("mcp_server", async () => { const grants = await port.revokeGrants(scope); return { status: "complete", detail: `mcp ${grants.mcp}, connectors ${grants.connectors}` }; }));
-  propagation.push(await track("external_identity", async () => {
-    const tokens = await port.revokeTokens(scope);
-    if (!tokens.local) return { status: "failed", detail: "Local token revocation failed." };
-    return { status: tokens.external === "complete" ? "complete" : tokens.external === "not_applicable" ? "not_applicable" : "pending", ...(tokens.detail ? { detail: tokens.detail } : {}) };
-  }));
+  const slaMs = options.slaMs ?? 5000;
+  const subTimeout = Math.max(250, Math.min(slaMs, 4500));
+  const propagation = await Promise.all([
+    track("bff", async () => {
+      await port.revokeAuthorization(scope);
+      if (!port.isolateWorkspace) return { status: "failed", detail: "isolateWorkspace hook is not implemented" };
+      await port.isolateWorkspace({ orgId: options.orgId, reason: options.reason });
+      const r = await port.terminateSessions(scope);
+      return { status: "complete", detail: `${r.terminatedSessionIds.length} session(s) terminated; workspace quarantined` };
+    }, subTimeout),
+    track("agent_runtime", async () => {
+      try {
+        const count = await port.cancelAgentRuns(scope);
+        let detail = `${count} run(s) cancelled`;
+        if (port.terminateGraphRuns) {
+          graphTermination = await port.terminateGraphRuns(scope);
+          if (graphTermination.terminatedThreadIds.length > 0 || graphTermination.event === "graph_thread_terminated") detail += `; ${graphTermination.terminatedThreadIds.length} graph thread(s) suspended (${graphTermination.event})`;
+          if (graphTermination.event === "failed" || !graphTermination.withinSla) return { status: "failed", detail: `${detail}; graph termination missed 5s SLA` };
+        }
+        return { status: "complete", detail };
+      } catch (err) {
+        if (port.terminateGraphRuns) graphTermination = { event: "failed", terminatedRunIds: [], terminatedThreadIds: [], withinSla: false };
+        throw err;
+      }
+    }, subTimeout),
+    track("terminal_broker", async () => { const count = await port.cancelTerminalRequests(scope); return { status: "complete", detail: `${count} request(s) cancelled` }; }, subTimeout),
+    track("workspace_runtime", async () => { const r = await port.destroyRuntime(scope); return { status: "complete", detail: `${r.destroyedWorkspaceIds.length} workspace(s) destroyed; snapshot preserved` }; }, subTimeout),
+    track("preview_stream", async () => { const count = await port.closePreviewSessions(scope); return { status: "complete", detail: `${count} preview(s) closed` }; }, subTimeout),
+    track("mcp_server", async () => { const grants = await port.revokeGrants(scope); return { status: "complete", detail: `mcp ${grants.mcp}, connectors ${grants.connectors}` }; }, subTimeout),
+    track("external_identity", async () => {
+      const tokens = await port.revokeTokens(scope);
+      if (!tokens.local) return { status: "failed", detail: "Local token revocation failed." };
+      return { status: tokens.external === "complete" ? "complete" : tokens.external === "not_applicable" ? "not_applicable" : "pending", ...(tokens.detail ? { detail: tokens.detail } : {}) };
+    }, subTimeout),
+  ]);
   return summarize("isolate_workspace", options, propagation, started, now(), graphTermination);
 }
 

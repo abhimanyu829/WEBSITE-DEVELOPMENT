@@ -3,13 +3,15 @@ import { getStore, nowIso } from "@getlayers/db";
 import { handleApiError, jsonOk, readBodyText } from "@/lib/http";
 import { logEvent, requestContext } from "@/lib/logger";
 import { env } from "@/lib/env";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { applyRazorpayWebhook, verifyWebhookSignature } from "@/lib/services/billing";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  const { requestId } = requestContext(request);
+  const { requestId, ip } = requestContext(request);
   try {
+    await enforceRateLimit(`webhook-razorpay:${ip ?? "unknown"}`, 120, 60_000, "Too many webhook requests.");
     const rawBody = await readBodyText(request, 1_000_000);
     const signature = request.headers.get("x-razorpay-signature");
     if (!env.razorpayWebhookSecret) {

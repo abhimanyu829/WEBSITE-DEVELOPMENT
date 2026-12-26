@@ -27,6 +27,7 @@ export async function POST(request: Request) {
     const input = await readJson(request, schema);
     const workflow = await createConnectorWorkflow({
       orgId: auth.orgId,
+      userId: auth.userId,
       name: input.name,
       trigger: input.trigger,
       steps: input.steps,

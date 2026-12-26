@@ -14,6 +14,8 @@ import { env } from "@/lib/env";
 import { evaluateCoupon, redeemCoupon } from "@/features/coupons/coupons";
 import { convertReferral } from "@/features/referrals/referrals";
 import { fulfilCreditPackagePurchase, getCreditPackage } from "@/features/credits/credits";
+import { requireBillingProfileForPayment } from "@/features/billing/gate";
+import { handlePaymentSuccessInvoice } from "@/features/billing/invoices";
 
 type BillingOptionId = "monthly" | "yearly" | "lifetime";
 
@@ -76,6 +78,14 @@ export type CheckoutSession =
 
 export async function createCheckoutSession(input: { auth: AuthContext; plan: "pro" | "enterprise"; billingOption: BillingOptionId; couponCode?: string | undefined }): Promise<CheckoutSession> {
   const { auth } = input;
+  // Secure Billing Profile Gate: no order/subscription intent is ever created
+  // until the workspace billing profile is complete and its email is verified.
+  await requireBillingProfileForPayment({
+    orgId: auth.orgId,
+    userId: auth.userId,
+    entryPoint: "plan_checkout",
+    metadata: { plan: input.plan, billingOption: input.billingOption },
+  });
   const option = optionFor(input.plan, input.billingOption);
   const org = await getStore().requireOrg(auth.orgId);
   if (org.plan === input.plan && org.plan_status === "active" && input.plan !== "pro") {
@@ -405,8 +415,10 @@ interface CheckoutIntentRow {
   amount_inr: number;
   currency: string;
   coupon_code?: string | null;
-  status: "pending" | "completed" | "failed" | "expired";
+  status: "pending" | "processing" | "completed" | "failed" | "expired";
   provider_payment_id?: string | null;
+  updated_at?: string | null;
+  metadata?: Record<string, unknown> | null;
 }
 
 async function assertPaymentNotReused(paymentId: string, orgId: string, intentId?: string): Promise<void> {
@@ -508,6 +520,12 @@ export async function completeCheckout(input: {
   signature: string;
   couponCode?: string | undefined;
 }): Promise<OrganizationRow> {
+  await requireBillingProfileForPayment({
+    orgId: input.auth.orgId,
+    userId: input.auth.userId,
+    entryPoint: "plan_checkout_verify",
+    metadata: { plan: input.plan, billingOption: input.billingOption },
+  });
   const store = getStore();
   const prefix = input.orderId || input.subscriptionId;
   if (!prefix) throw new AppError("PAYMENT_ERROR", "A Razorpay order or subscription id is required.", 400);
@@ -532,7 +550,7 @@ export async function completeCheckout(input: {
     throw new AppError("PAYMENT_ERROR", "Plan or billing option does not match the checkout session.", 400);
   }
   if (intent.status === "completed") {
-    if (intent.provider_payment_id && String(intent.provider_payment_id) === input.paymentId) {
+    if (!intent.provider_payment_id || String(intent.provider_payment_id) === input.paymentId) {
       return store.requireOrg(input.auth.orgId);
     }
     throw new AppError("PAYMENT_ERROR", "This checkout session was already completed.", 409);
@@ -541,30 +559,58 @@ export async function completeCheckout(input: {
   await assertPaymentNotReused(input.paymentId, input.auth.orgId, intent.id);
   await verifyRazorpayIntentPayment({ intent, paymentId: input.paymentId, orderId: input.orderId ?? null, subscriptionId: input.subscriptionId ?? null });
   const claimed = await store.updateRows("billing_checkout_intents", { id: intent.id, status: "pending" }, {
-    status: "completed",
+    status: "processing",
     provider_payment_id: input.paymentId,
     updated_at: nowIso(),
   });
   if (claimed.length === 0) {
     throw new AppError("PAYMENT_ERROR", "This checkout session was already processed.", 409);
   }
-  const org = await activateSubscription({
-    orgId: input.auth.orgId,
-    plan: input.plan,
-    billingOption: input.billingOption,
-    razorpayOrderId: input.orderId ?? null,
-    razorpaySubscriptionId: input.subscriptionId ?? null,
-    razorpayPaymentId: input.paymentId,
-    source: "checkout",
-  });
-  await applyPostPaymentEffects({
+  let org: OrganizationRow;
+  try {
+    org = await activateSubscription({
+      orgId: input.auth.orgId,
+      plan: input.plan,
+      billingOption: input.billingOption,
+      razorpayOrderId: input.orderId ?? null,
+      razorpaySubscriptionId: input.subscriptionId ?? null,
+      razorpayPaymentId: input.paymentId,
+      source: "checkout",
+    });
+    await applyPostPaymentEffects({
+      orgId: input.auth.orgId,
+      userId: input.auth.userId,
+      plan: input.plan,
+      billingOption: input.billingOption,
+      paymentId: input.paymentId,
+      // Coupon comes from the server-side checkout intent, never from the verify body.
+      couponCode: intent.coupon_code ?? null,
+    });
+    await store.updateRows("billing_checkout_intents", { id: intent.id, status: "processing" }, {
+      status: "completed",
+      updated_at: nowIso(),
+    });
+  } catch (error) {
+    await store.updateRows("billing_checkout_intents", { id: intent.id, status: "processing" }, {
+      status: "pending",
+      provider_payment_id: null,
+      updated_at: nowIso(),
+    }).catch(() => undefined);
+    throw error;
+  }
+  const planDescription = `${getPlan(input.plan).name} plan (${input.billingOption})`;
+  await handlePaymentSuccessInvoice({
     orgId: input.auth.orgId,
     userId: input.auth.userId,
-    plan: input.plan,
-    billingOption: input.billingOption,
     paymentId: input.paymentId,
-    // Coupon comes from the server-side checkout intent, never from the verify body.
-    couponCode: intent.coupon_code ?? null,
+    orderId: input.orderId ?? null,
+    subscriptionId: input.subscriptionId ?? null,
+    paymentKind: intent.intent_type,
+    amountInr: Number(intent.amount_inr),
+    currency: intent.currency,
+    description: planDescription,
+    items: [{ description: planDescription, quantity: 1, unitPrice: Number(intent.amount_inr), hsnSacCode: "998314" }],
+    metadata: { couponCode: intent.coupon_code ?? null, source: "checkout" },
   });
   return org;
 }
@@ -573,6 +619,12 @@ export async function completeCheckout(input: {
 export async function activateDemoPlan(auth: AuthContext, plan: PlanId, billingOption: BillingOptionId): Promise<OrganizationRow> {
   if (razorpayConfigured()) throw new AppError("FORBIDDEN", "Demo activation is disabled once Razorpay is configured.", 403);
   if (!env.isDemoMode) throw new AppError("DEMO_DISABLED", "Demo activation is disabled in this environment.", 403);
+  await requireBillingProfileForPayment({
+    orgId: auth.orgId,
+    userId: auth.userId,
+    entryPoint: "demo_plan_activation",
+    metadata: { plan, billingOption },
+  });
   const option = optionFor(plan, billingOption);
   const periodEnd = addPeriod(new Date(), billingOption);
   const store = getStore();
@@ -700,6 +752,26 @@ export async function applyRazorpayWebhook(eventName: string, eventId: string, p
           couponCode: subIntent?.coupon_code ?? null,
         });
       }
+      if (chargedPaymentId) {
+        const paymentEntity = payloadNode.payment?.entity;
+        const paidAmount = paymentEntity?.amount !== undefined && paymentEntity?.amount !== null
+          ? Number(paymentEntity.amount) / 100
+          : optionFor(ctx.plan, ctx.billingOption).amountInr;
+        const subscriptionDescription = `${getPlan(ctx.plan).name} plan (${ctx.billingOption})`;
+        await handlePaymentSuccessInvoice({
+          orgId: ctx.orgId,
+          userId: null,
+          paymentId: String(chargedPaymentId),
+          subscriptionId: String(sub.id),
+          paymentKind: "subscription",
+          amountInr: paidAmount,
+          currency: String(paymentEntity?.currency ?? "INR").toUpperCase(),
+          description: subscriptionDescription,
+          items: [{ description: subscriptionDescription, quantity: 1, unitPrice: paidAmount, hsnSacCode: "998314" }],
+          paidAt: payloadNode.payment?.entity?.created_at ? new Date(Number(payloadNode.payment.entity.created_at) * 1000).toISOString() : null,
+          metadata: { source: "webhook", eventName, eventId },
+        });
+      }
       break;
     }
     case "subscription.cancelled":
@@ -760,22 +832,48 @@ export async function applyRazorpayWebhook(eventName: string, eventId: string, p
       if (paymentId) {
         await assertPaymentNotReused(String(paymentId), String(intent.org_id), intent.id);
       }
-      if (intent.status !== "pending") break;
+      if (intent.status === "processing") {
+        const updatedMs = Date.parse(String(intent.updated_at ?? 0));
+        const stale = Number.isFinite(updatedMs) && Date.now() - updatedMs > 5 * 60 * 1000;
+        if (!stale) {
+          throw new AppError("CONFLICT", "Checkout intent is currently processing; retry webhook shortly.", 409);
+        }
+        await store.updateRows("billing_checkout_intents", { id: intent.id, status: "processing" }, {
+          status: "pending",
+          provider_payment_id: null,
+          updated_at: nowIso(),
+        });
+      } else if (intent.status !== "pending") {
+        break;
+      }
       const intentOrgId = String(intent.org_id);
       if (intent.intent_type === "credit_package" && intent.package_id) {
         const claimed = await store.updateRows("billing_checkout_intents", { id: intent.id, status: "pending" }, {
-          status: "completed",
+          status: "processing",
           provider_payment_id: paymentId ? String(paymentId) : null,
           updated_at: nowIso(),
         });
         if (claimed.length === 0) break;
-        await fulfilCreditPackagePurchase({
-          orgId: intentOrgId,
-          userId: null,
-          packageId: String(intent.package_id),
-          orderId: String(providerOrderId),
-          paymentId: paymentId ? String(paymentId) : null,
-        });
+        try {
+          await fulfilCreditPackagePurchase({
+            orgId: intentOrgId,
+            userId: null,
+            packageId: String(intent.package_id),
+            orderId: String(providerOrderId),
+            paymentId: paymentId ? String(paymentId) : null,
+          });
+          await store.updateRows("billing_checkout_intents", { id: intent.id, status: "processing" }, {
+            status: "completed",
+            updated_at: nowIso(),
+          });
+        } catch (error) {
+          await store.updateRows("billing_checkout_intents", { id: intent.id, status: "processing" }, {
+            status: "pending",
+            provider_payment_id: null,
+            updated_at: nowIso(),
+          }).catch(() => undefined);
+          throw error;
+        }
         await store.writeAudit({
           org_id: intentOrgId,
           actor_user_id: null,
@@ -784,31 +882,78 @@ export async function applyRazorpayWebhook(eventName: string, eventId: string, p
           resource_id: paymentId ? String(paymentId) : eventId,
           metadata: { packageId: intent.package_id, orderId: providerOrderId },
         });
+        if (paymentId) {
+          const credits = Number((intent.metadata as Record<string, unknown> | undefined)?.credits ?? intent.metadata ?? 0);
+          const creditDescription = Number.isFinite(credits) && credits > 0 ? `Credit package - ${credits} credits` : "Credit package purchase";
+          await handlePaymentSuccessInvoice({
+            orgId: intentOrgId,
+            userId: intent.user_id ?? null,
+            paymentId: String(paymentId),
+            orderId: String(providerOrderId),
+            paymentKind: "credit_package",
+            amountInr: Number(intent.amount_inr),
+            currency: intent.currency,
+            description: creditDescription,
+            items: [{ description: creditDescription, quantity: 1, unitPrice: Number(intent.amount_inr), hsnSacCode: "998314" }],
+            paidAt: payment?.created_at ? new Date(Number(payment.created_at) * 1000).toISOString() : null,
+            metadata: { packageId: intent.package_id, source: "webhook", eventId },
+          });
+        }
       } else if (intent.plan_key === "pro" || intent.plan_key === "enterprise") {
         const claimed = await store.updateRows("billing_checkout_intents", { id: intent.id, status: "pending" }, {
-          status: "completed",
+          status: "processing",
           provider_payment_id: paymentId ? String(paymentId) : null,
           updated_at: nowIso(),
         });
         if (claimed.length === 0) break;
         const plan: PlanId = intent.plan_key;
         const billingOption: BillingOptionId = intent.billing_option === "yearly" || intent.billing_option === "lifetime" ? intent.billing_option : "monthly";
-        await activateSubscription({
-          orgId: intentOrgId,
-          plan,
-          billingOption,
-          razorpayOrderId: String(providerOrderId),
-          razorpayPaymentId: paymentId ? String(paymentId) : null,
-          source: "webhook",
-        });
-        if (paymentId) {
-          await applyPostPaymentEffects({
+        try {
+          await activateSubscription({
             orgId: intentOrgId,
-            userId: null,
             plan,
             billingOption,
+            razorpayOrderId: String(providerOrderId),
+            razorpayPaymentId: paymentId ? String(paymentId) : null,
+            source: "webhook",
+          });
+          if (paymentId) {
+            await applyPostPaymentEffects({
+              orgId: intentOrgId,
+              userId: null,
+              plan,
+              billingOption,
+              paymentId: String(paymentId),
+              couponCode: intent.coupon_code ?? null,
+            });
+          }
+          await store.updateRows("billing_checkout_intents", { id: intent.id, status: "processing" }, {
+            status: "completed",
+            updated_at: nowIso(),
+          });
+        } catch (error) {
+          await store.updateRows("billing_checkout_intents", { id: intent.id, status: "processing" }, {
+            status: "pending",
+            provider_payment_id: null,
+            updated_at: nowIso(),
+          }).catch(() => undefined);
+          throw error;
+        }
+        if (paymentId) {
+          const planOrderDescription = `${getPlan(plan).name} plan (${billingOption})`;
+          await handlePaymentSuccessInvoice({
+            orgId: intentOrgId,
+            userId: intent.user_id ?? null,
             paymentId: String(paymentId),
-            couponCode: intent.coupon_code ?? null,
+            orderId: String(providerOrderId),
+            subscriptionId: intent.intent_type === "subscription" ? intent.provider_subscription_id ?? null : null,
+            paymentKind: intent.intent_type,
+            amountInr: Number(intent.amount_inr),
+            currency: intent.currency,
+            description: planOrderDescription,
+            items: [{ description: planOrderDescription, quantity: 1, unitPrice: Number(intent.amount_inr), hsnSacCode: "998314" }],
+            paidAt: payment?.created_at ? new Date(Number(payment.created_at) * 1000).toISOString() : null,
+            metadata: { couponCode: intent.coupon_code ?? null, source: "webhook", eventId },
           });
         }
       }
@@ -926,6 +1071,13 @@ export type CreditPackageCheckout =
  * payment webhook/verification).
  */
 export async function createCreditPackageCheckout(input: { auth: AuthContext; packageId: string }): Promise<CreditPackageCheckout> {
+  // Secure Billing Profile Gate: blocks before any Razorpay order is created.
+  await requireBillingProfileForPayment({
+    orgId: input.auth.orgId,
+    userId: input.auth.userId,
+    entryPoint: "credits_checkout",
+    metadata: { packageId: input.packageId },
+  });
   const pkg = await getCreditPackage(input.packageId);
   if (!pkg) throw new AppError("NOT_FOUND", "Credit package not found.", 404);
   if (pkg.active === false) throw new AppError("CONFLICT", "This credit package is no longer available.", 409);
@@ -993,6 +1145,12 @@ export async function createCreditPackageCheckout(input: { auth: AuthContext; pa
 
 /** Verifies a Razorpay credit package payment and fulfils the purchase exactly once. */
 export async function verifyCreditPackagePayment(input: { auth: AuthContext; packageId: string; orderId: string; paymentId: string; signature: string }): Promise<{ ledgerId: string; credits: number; idempotent: boolean }> {
+  await requireBillingProfileForPayment({
+    orgId: input.auth.orgId,
+    userId: input.auth.userId,
+    entryPoint: "credits_checkout_verify",
+    metadata: { packageId: input.packageId },
+  });
   const store = getStore();
   const valid = verifyPaymentSignature({ orderId: input.orderId, paymentId: input.paymentId, signature: input.signature });
   if (!valid) throw new AppError("INVALID_SIGNATURE", "Payment verification failed. If money was deducted, contact support with your payment ID.", 400);
@@ -1009,7 +1167,7 @@ export async function verifyCreditPackagePayment(input: { auth: AuthContext; pac
     throw new AppError("PAYMENT_ERROR", "Credit package does not match the checkout session.", 400);
   }
   if (intent.status === "completed") {
-    if (intent.provider_payment_id && String(intent.provider_payment_id) === input.paymentId) {
+    if (!intent.provider_payment_id || String(intent.provider_payment_id) === input.paymentId) {
       const fulfilled = await fulfilCreditPackagePurchase({ orgId: input.auth.orgId, userId: input.auth.userId, packageId: input.packageId, orderId: input.orderId, paymentId: input.paymentId });
       return fulfilled;
     }
@@ -1019,20 +1177,34 @@ export async function verifyCreditPackagePayment(input: { auth: AuthContext; pac
   await assertPaymentNotReused(input.paymentId, input.auth.orgId, intent.id);
   await verifyRazorpayIntentPayment({ intent, paymentId: input.paymentId, orderId: input.orderId, subscriptionId: null });
   const claimed = await store.updateRows("billing_checkout_intents", { id: intent.id, status: "pending" }, {
-    status: "completed",
+    status: "processing",
     provider_payment_id: input.paymentId,
     updated_at: nowIso(),
   });
   if (claimed.length === 0) {
     throw new AppError("PAYMENT_ERROR", "This checkout session was already processed.", 409);
   }
-  const fulfilled = await fulfilCreditPackagePurchase({
-    orgId: input.auth.orgId,
-    userId: input.auth.userId,
-    packageId: input.packageId,
-    orderId: input.orderId,
-    paymentId: input.paymentId,
-  });
+  let fulfilled: { ledgerId: string; credits: number; idempotent: boolean };
+  try {
+    fulfilled = await fulfilCreditPackagePurchase({
+      orgId: input.auth.orgId,
+      userId: input.auth.userId,
+      packageId: input.packageId,
+      orderId: input.orderId,
+      paymentId: input.paymentId,
+    });
+    await store.updateRows("billing_checkout_intents", { id: intent.id, status: "processing" }, {
+      status: "completed",
+      updated_at: nowIso(),
+    });
+  } catch (error) {
+    await store.updateRows("billing_checkout_intents", { id: intent.id, status: "processing" }, {
+      status: "pending",
+      provider_payment_id: null,
+      updated_at: nowIso(),
+    }).catch(() => undefined);
+    throw error;
+  }
   const existingInvoice = await store.getOne<Record<string, unknown>>("billing_invoices", { provider_payment_id: input.paymentId });
   if (!existingInvoice) {
     await store.insertRow("billing_invoices", {
@@ -1060,6 +1232,19 @@ export async function verifyCreditPackagePayment(input: { auth: AuthContext; pac
     resource_type: "credit_package",
     resource_id: input.packageId,
     metadata: { orderId: input.orderId, paymentId: input.paymentId, credits: fulfilled.credits, ledgerId: fulfilled.ledgerId },
+  });
+  const verifiedDescription = `${String(pkg.name ?? "Credit package")} - ${fulfilled.credits} credits`;
+  await handlePaymentSuccessInvoice({
+    orgId: input.auth.orgId,
+    userId: input.auth.userId,
+    paymentId: input.paymentId,
+    orderId: input.orderId,
+    paymentKind: "credit_package",
+    amountInr: Number(intent.amount_inr ?? pkg.price_inr ?? 0),
+    currency: intent.currency,
+    description: verifiedDescription,
+    items: [{ description: verifiedDescription, quantity: 1, unitPrice: Number(intent.amount_inr ?? pkg.price_inr ?? 0), hsnSacCode: "998314" }],
+    metadata: { packageId: input.packageId, credits: fulfilled.credits, ledgerId: fulfilled.ledgerId, source: "verify" },
   });
   return fulfilled;
 }

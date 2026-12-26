@@ -16,6 +16,7 @@ import {
   planTunnelRoute,
   rotateTunnelToken as rotateTunnelRecord,
   summarizeTunnelHealth,
+  validateServerHealthCheckUrl,
   validateTunnelHostname,
   validateTunnelOrigin,
   type CloudflareDnsManager,
@@ -365,6 +366,7 @@ export async function testTunnel(input: {
       else {
         const response = await fetchImpl("https://api.cloudflare.com/client/v4/user/tokens/verify", {
           method: "GET",
+          redirect: "error",
           headers: { authorization: `Bearer ${token}` },
           signal: AbortSignal.timeout(10_000),
         });
@@ -582,11 +584,10 @@ export async function deleteTunnelRoute(input: {
   const store = getStore();
   const route = await store.getOne<Record<string, unknown>>("cloudflare_tunnel_routes", { id: input.routeId });
   if (!route) throw new AppError("NOT_FOUND", "Tunnel route not found.", 404);
-  const dns = await store.getOne<Record<string, unknown>>("cloudflare_tunnel_dns_records", { hostname: route.hostname });
-  if (dns?.cloudflare_record_id) {
-    await dnsManager(input.deps).deleteRecord(String(dns.cloudflare_record_id));
-  }
+  const dnsRows = await store.list<Record<string, unknown>>("cloudflare_tunnel_dns_records", { hostname: route.hostname }, { limit: 20 });
+  const dns = dnsRows.find((r) => r.status !== "deleted") ?? null;
   const tunnelRow = await store.getOne<Record<string, unknown>>("cloudflare_tunnels", { id: route.tunnel_id });
+  // Remove ingress rule BEFORE deleting DNS so a syncIngress failure never leaves a dangling/orphaned record.
   if (tunnelRow) {
     const tunnelRecord = rowToTunnelRecord(tunnelRow);
     const remaining = (await store.list<Record<string, unknown>>("cloudflare_tunnel_routes", { tunnel_id: route.tunnel_id, status: "active" }, { limit: 1000 }))
@@ -600,6 +601,9 @@ export async function deleteTunnelRoute(input: {
       routes: remaining,
       accountId: typeof tunnelRow.account_id === "string" ? tunnelRow.account_id : null,
     });
+  }
+  if (dns?.cloudflare_record_id) {
+    await dnsManager(input.deps).deleteRecord(String(dns.cloudflare_record_id));
   }
   await store.deleteRows("cloudflare_tunnel_routes", { id: input.routeId });
   if (dns) await store.updateRows("cloudflare_tunnel_dns_records", { id: dns.id }, { status: "deleted", updated_at: nowIso() });
@@ -664,12 +668,17 @@ export async function provisionTunnelRouteForSubdomain(input: {
   const routeRows = await store.list<Record<string, unknown>>("cloudflare_tunnel_routes", {}, { limit: 1000 });
   const existingRoutes = routeRows.map(rowToRouteRecord);
   const existingDnsRows = await store.list<Record<string, unknown>>("cloudflare_tunnel_dns_records", { hostname }, { limit: 20 });
-  const dnsConflict = existingDnsRows.find((row) => String(row.org_id ?? "") !== input.orgId);
+  const dnsConflict = existingDnsRows.find((row) => row.status !== "deleted" && String(row.org_id ?? "") !== input.orgId);
   if (dnsConflict) {
     throw new AppError("CONFLICT", "Hostname already has a DNS record owned by another workspace.", 409, { code: "HOSTNAME_TAKEN" });
   }
   let allowedOrigins = await allowedOriginList();
   if (input.trustProviderOrigin && input.originTargetType === "remote_vm_sandbox") {
+    const checkedProviderOrigin = validateServerHealthCheckUrl(input.originService);
+    const providerHost = new URL(checkedProviderOrigin).hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+    if (providerHost === "localhost" || providerHost === "127.0.0.1" || providerHost === "::1") {
+      throw new AppError("EGRESS_DENIED", "Provider tunnel origin cannot target loopback addresses.", 403, { code: "SSRF_BLOCKED" });
+    }
     allowedOrigins = Array.from(new Set([...allowedOrigins, input.originService]));
   }
   // Validate even the provider origin through URL normalization and SSRF blocklist.
@@ -689,10 +698,11 @@ export async function provisionTunnelRouteForSubdomain(input: {
   );
   // Push ingress configuration, then DNS CNAME, then verify health through the tunnel hostname.
   // Every external step fails closed before local rows are committed.
+  const previousIngressRoutes = existingRoutes
+    .filter((route) => route.hostname.toLowerCase() !== planned.hostname && String(route.tunnelId) === String(tunnelRow.id) && route.status === "active")
+    .map((route) => ({ hostname: route.hostname, originService: route.originService }));
   const ingressRoutes = [
-    ...existingRoutes
-      .filter((route) => route.hostname.toLowerCase() !== planned.hostname && String(route.tunnelId) === String(tunnelRow.id) && route.status === "active")
-      .map((route) => ({ hostname: route.hostname, originService: route.originService })),
+    ...previousIngressRoutes,
     { hostname: planned.hostname, originService: planned.originService },
   ];
   await tunnelConfigManager(input.deps).syncIngress({
@@ -700,9 +710,27 @@ export async function provisionTunnelRouteForSubdomain(input: {
     routes: ingressRoutes,
     accountId: typeof tunnelRow.account_id === "string" ? tunnelRow.account_id : null,
   });
-  const dns = await dnsManager(input.deps).createCname({ hostname, tunnelId: record.tunnelId });
+  let dns: Awaited<ReturnType<ReturnType<typeof dnsManager>["createCname"]>>;
+  try {
+    dns = await dnsManager(input.deps).createCname({ hostname, tunnelId: record.tunnelId });
+  } catch (err) {
+    await tunnelConfigManager(input.deps).syncIngress({
+      tunnelId: record.tunnelId,
+      routes: previousIngressRoutes,
+      accountId: typeof tunnelRow.account_id === "string" ? tunnelRow.account_id : null,
+    }).catch(() => undefined);
+    throw err;
+  }
   const healthy = await verifyTunnelHostnameHealth(hostname, input.deps);
   if (!healthy) {
+    if (dns.recordId) {
+      await dnsManager(input.deps).deleteRecord(String(dns.recordId)).catch(() => undefined);
+    }
+    await tunnelConfigManager(input.deps).syncIngress({
+      tunnelId: record.tunnelId,
+      routes: previousIngressRoutes,
+      accountId: typeof tunnelRow.account_id === "string" ? tunnelRow.account_id : null,
+    }).catch(() => undefined);
     await store.insertRow("cloudflare_tunnel_health_events", {
       tunnel_id: String(tunnelRow.id),
       status: "degraded",

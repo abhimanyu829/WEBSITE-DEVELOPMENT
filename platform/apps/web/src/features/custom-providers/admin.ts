@@ -83,6 +83,39 @@ export const CUSTOM_PROVIDER_ENV_ALLOWLIST = [
   "OLLAMA_API_KEY",
 ] as const;
 
+const CORE_ENV_ALLOWED_HOSTS: Readonly<Record<string, readonly string[]>> = {
+  OPENAI_API_KEY: ["api.openai.com"],
+  ANTHROPIC_API_KEY: ["api.anthropic.com"],
+  GOOGLE_AI_API_KEY: ["generativelanguage.googleapis.com"],
+  OPENROUTER_API_KEY: ["openrouter.ai"],
+  GROQ_API_KEY: ["api.groq.com"],
+  TOGETHER_API_KEY: ["api.together.xyz"],
+  DEEPSEEK_API_KEY: ["api.deepseek.com"],
+  XAI_API_KEY: ["api.x.ai"],
+  FIREWORKS_API_KEY: ["api.fireworks.ai"],
+  PERPLEXITY_API_KEY: ["api.perplexity.ai"],
+  CEREBRAS_API_KEY: ["api.cerebras.ai"],
+};
+
+function assertEnvKeyAllowedForBaseUrl(envVar: string, baseUrl: string, providerKey: string): void {
+  const allowedHosts = CORE_ENV_ALLOWED_HOSTS[envVar];
+  if (!allowedHosts) return;
+  let host: string;
+  try {
+    host = new URL(baseUrl).hostname.toLowerCase().replace(/\.+$/, "");
+  } catch {
+    throw new AppError("VALIDATION_ERROR", "Provider base URL is invalid.", 400, { providerKey });
+  }
+  if (!allowedHosts.includes(host)) {
+    throw new AppError(
+      "EGRESS_DENIED",
+      `Core credential ${envVar} cannot be sent to host "${host}".`,
+      403,
+      { code: "CORE_KEY_HOST_MISMATCH", providerKey, envVar, host },
+    );
+  }
+}
+
 function validateEnvVarName(value: string): string {
   const name = String(value ?? "").trim();
   if (!(CUSTOM_PROVIDER_ENV_ALLOWLIST as readonly string[]).includes(name)) {
@@ -286,6 +319,7 @@ export async function createCustomProvider(input: {
   }
   const baseUrl = validateBaseUrlOrThrow(input.baseUrl, providerKey);
   const apiKeyEnvVar = validateEnvVarName(input.apiKeyEnvVar);
+  assertEnvKeyAllowedForBaseUrl(apiKeyEnvVar, baseUrl, providerKey);
   const env = envOf(input.deps);
   if (input.isEnabled === true && !isConfigured(apiKeyEnvVar, env)) {
     throw new AppError("PROVIDER_NOT_CONFIGURED", `Cannot enable ${providerKey}: ${apiKeyEnvVar} is not set in .env.`, 409, { code: "PROVIDER_NOT_CONFIGURED", envVar: apiKeyEnvVar });
@@ -393,7 +427,9 @@ export async function updateCustomProvider(input: {
   if (input.patch.maxRetries !== undefined) patch.max_retries = Number.isFinite(input.patch.maxRetries) ? Math.min(Math.max(Math.trunc(Number(input.patch.maxRetries)), 0), 5) : 2;
   if (input.patch.notes !== undefined) patch.notes = input.patch.notes?.trim().slice(0, 1000) || null;
 
+  const effectiveBaseUrl = String(patch.base_url ?? existing.base_url);
   const effectiveEnvVar = String(patch.api_key_env_var ?? existing.api_key_env_var);
+  assertEnvKeyAllowedForBaseUrl(effectiveEnvVar, effectiveBaseUrl, key);
   const endpointChanged = patch.base_url !== undefined && String(patch.base_url) !== String(existing.base_url);
   const envVarChanged = patch.api_key_env_var !== undefined && String(patch.api_key_env_var) !== String(existing.api_key_env_var);
   const wasEnabled = existing.is_enabled === true;
@@ -416,14 +452,19 @@ export async function updateCustomProvider(input: {
     reason: input.reason ?? null,
   });
   let projected = updated;
-  if (input.patch.isEnabled === true && (patch.is_enabled === true || !wasEnabled)) {
-    // Enable triggers a health check; failures do not block enabling (fallback handles down state).
+  if (input.patch.isEnabled === true && patch.is_enabled === true && !wasEnabled) {
+    // Require health check to pass before leaving a newly enabled provider active.
     try {
-      await runCustomProviderHealthCheck({ providerKey: key, actorUserId: input.actorUserId, ...(input.deps ? { deps: input.deps } : {}) });
+      const check = await runCustomProviderHealthCheck({ providerKey: key, actorUserId: input.actorUserId, ...(input.deps ? { deps: input.deps } : {}) });
+      if (check.ok !== true) {
+        await store.updateRows("custom_model_providers", { id: existing.id }, { is_enabled: false, updated_at: nowIso() });
+      }
       const refreshed = await store.getOne<Record<string, unknown>>("custom_model_providers", { provider_key: key });
       if (refreshed) projected = refreshed;
     } catch {
-      // Health check records its own failure event; enable remains successful.
+      await store.updateRows("custom_model_providers", { id: existing.id }, { is_enabled: false, updated_at: nowIso() });
+      const refreshed = await store.getOne<Record<string, unknown>>("custom_model_providers", { provider_key: key });
+      if (refreshed) projected = refreshed;
     }
   }
   return projectCustomProvider(projected, input.deps);
@@ -508,6 +549,7 @@ export async function testCustomProviderConnection(input: {
   const row = await store.getOne<Record<string, unknown>>("custom_model_providers", { provider_key: key });
   if (!row) throw new AppError("NOT_FOUND", "Custom model provider not found.", 404);
   const config = providerConfig(row);
+  assertEnvKeyAllowedForBaseUrl(config.api_key_env_var, config.base_url, key);
   const result = await testProviderConnection(config, input.deps);
   const event = await recordProviderHealthEvent({
     provider_key: key,
@@ -543,6 +585,7 @@ export async function fetchCustomProviderModels(input: {
   const row = await store.getOne<Record<string, unknown>>("custom_model_providers", { provider_key: key });
   if (!row) throw new AppError("NOT_FOUND", "Custom model provider not found.", 404);
   const config = providerConfig(row);
+  assertEnvKeyAllowedForBaseUrl(config.api_key_env_var, config.base_url, key);
   const started = Date.now();
   try {
     const models = await listProviderModels(config, input.deps);
@@ -597,6 +640,7 @@ export async function runCustomProviderHealthCheck(input: {
   const row = await store.getOne<Record<string, unknown>>("custom_model_providers", { provider_key: key });
   if (!row) throw new AppError("NOT_FOUND", "Custom model provider not found.", 404);
   const config = providerConfig(row);
+  assertEnvKeyAllowedForBaseUrl(config.api_key_env_var, config.base_url, key);
   const outcome = await runProviderHealthCheck(config, input.deps);
   await recordProviderHealthEvent(outcome.event, store);
   const now = outcome.checkedAt;

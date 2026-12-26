@@ -37,6 +37,16 @@ test-results/
 blob-report/
 .playwright/
 
+# Supabase CLI temp / local state
+.temp/
+**/.temp/
+supabase/.temp/
+**/supabase/.temp/
+
+# Keys & certs — never commit secrets
+*.pem
+*.key
+
 # Editors / OS
 .DS_Store
 Thumbs.db

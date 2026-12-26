@@ -10,13 +10,17 @@ export function normalizeAdminEmail(email: string | null | undefined): string {
 }
 
 /**
- * The two hardcoded defaults are always present. ADMIN_EMAIL_ALLOWLIST can add
- * more emails but can never remove the defaults. Read fresh on every call.
+ * Read fresh on every call. In production, when ADMIN_EMAIL_ALLOWLIST is set,
+ * strictly use that configured list (so operators can revoke default emails
+ * without redeploying source). Outside production (or when unset), include defaults.
  */
 export function getAdminAllowlist(): string[] {
   const envList = (readEnv("ADMIN_EMAIL_ALLOWLIST") ?? "")
     .split(",")
     .map((email) => normalizeAdminEmail(email))
     .filter(Boolean);
+  if (readEnv("NODE_ENV") === "production") {
+    return Array.from(new Set(envList));
+  }
   return Array.from(new Set([...DEFAULT_ADMIN_EMAILS.map((email) => normalizeAdminEmail(email)), ...envList]));
 }

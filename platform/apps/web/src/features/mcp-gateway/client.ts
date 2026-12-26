@@ -110,7 +110,11 @@ export async function callMcpTool(input: {
     if (!privateHost) {
       try {
         const answers = await lookup(host, { all: true, verbatim: true });
-        const blockedAddress = (address: string) => /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/i.test(address) || address === "::1" || address === "::" || /^(fc|fd|fe80|ff)/i.test(address) || /^(2001:db8|64:ff9b|2002:)/i.test(address);
+        const blockedAddress = (address: string) =>
+          /^(0\.|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/i.test(address) ||
+          address === "::1" ||
+          address === "::" ||
+          (address.includes(":") && (/^(fc|fd|fe[89ab]|ff|::ffff:|::\d|::[0-9a-f]{1,4}:|64:ff9b|2001:db8|2001:0?:|2001:10|2001:2|2002:|100::)/i.test(address) || !/^[23][0-9a-f]{3}:/i.test(address)));
         if (answers.some((answer) => blockedAddress(answer.address.toLowerCase().replace(/^\[|\]$/g, "")))) {
           throw new AppError("VALIDATION_ERROR", "MCP server hostname resolves to a private or metadata address.", 400);
         }

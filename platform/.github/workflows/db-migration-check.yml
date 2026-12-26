@@ -50,8 +50,8 @@ jobs:
             echo "::notice::Skipping staging dry-run for fork pull request."
             exit 0
           fi
-          supabase link --project-ref "$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
-          supabase db push --include-all --dry-run --password "$SUPABASE_DB_PASSWORD"
+          supabase link --project-ref "$SUPABASE_PROJECT_REF"
+          supabase db push --include-all --dry-run
           supabase db diff --linked --schema public > migration-diff.sql
           if [ ! -s migration-diff.sql ]; then
             echo "Empty or failed migration diff is not accepted."; exit 1

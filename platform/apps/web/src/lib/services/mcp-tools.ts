@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { verifyToken } from "@clerk/backend";
 import { getStore, publicTemplate } from "@getlayers/db";
+import { redact as deepRedact } from "@getlayers/observability";
 import {
   AppError,
   isAppError,
@@ -63,8 +64,7 @@ function appUrl(): string {
 
 function redact(value: unknown): string {
   try {
-    const text = JSON.stringify(value ?? {});
-    return text.replace(/("(?:token|secret|authorization|apiKey|password)"\s*:\s*")[^"]+(")/gi, "$1[redacted]$2").slice(0, 1000);
+    return JSON.stringify(deepRedact(value ?? {})).slice(0, 1000);
   } catch {
     return "{}";
   }
@@ -93,11 +93,10 @@ async function buildAuthForMcp(rawKey: string): Promise<AuthContext> {
       throw new AppError("UNAUTHENTICATED", "Invalid or revoked MCP API key. Create a new key in Dashboard → MCP.", 401);
     }
     const profile = resolved.userId ? await store.getProfile(resolved.userId) : null;
-    const memberCount = await store.count("organization_members", { org_id: resolved.org.id });
     return {
       userId: resolved.userId ?? profile?.id ?? "mcp-agent",
       orgId: resolved.org.id,
-      role: memberCount > 0 ? "member" : "owner",
+      role: "member",
       plan: resolved.plan,
       email: profile?.email ?? "mcp@abhihideveloper.local",
       displayName: profile?.display_name ?? "MCP client",

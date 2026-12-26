@@ -195,6 +195,9 @@ importers:
       '@getlayers/ai':
         specifier: workspace:*
         version: link:../../packages/ai
+      '@getlayers/billing-gate':
+        specifier: workspace:*
+        version: link:../../packages/billing-gate
       '@getlayers/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
@@ -231,6 +234,9 @@ importers:
       '@getlayers/emergency-control':
         specifier: workspace:*
         version: link:../../packages/emergency-control
+      '@getlayers/invoicing':
+        specifier: workspace:*
+        version: link:../../packages/invoicing
       '@getlayers/load-balancer':
         specifier: workspace:*
         version: link:../../packages/load-balancer
@@ -543,6 +549,31 @@ importers:
         specifier: 'catalog:'
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@7.3.8(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16))
 
+  packages/billing-gate:
+    dependencies:
+      '@getlayers/shared':
+        specifier: workspace:*
+        version: link:../shared
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.8
+      eslint:
+        specifier: 'catalog:'
+        version: 10.17.0(jiti@2.7.0)
+      rimraf:
+        specifier: 'catalog:'
+        version: 6.1.6
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@7.3.8(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16))
+
   packages/cloudflare:
     dependencies:
       '@getlayers/shared':
@@ -807,6 +838,28 @@ importers:
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@7.3.8(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16))
 
   packages/emergency-control:
+    dependencies:
+      '@getlayers/shared':
+        specifier: workspace:*
+        version: link:../shared
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.8
+      eslint:
+        specifier: 'catalog:'
+        version: 10.17.0(jiti@2.7.0)
+      rimraf:
+        specifier: 'catalog:'
+        version: 6.1.6
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@7.3.8(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16))
+
+  packages/invoicing:
     dependencies:
       '@getlayers/shared':
         specifier: workspace:*

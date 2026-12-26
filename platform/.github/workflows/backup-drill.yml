@@ -48,12 +48,10 @@ jobs:
           test "$tables_restored" -ge 29
           docker rm -f restore-pg
           echo "✓ Restore drill passed: $tables_restored public tables restored." >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload backup artifact (encrypted at rest by GitHub, 7 day retention)
-        if: env.STAGING_DATABASE_URL != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: staging-backup-drill
-          path: backup.sql
-          retention-days: 7
+      - name: Remove temporary backup file and container
+        if: always() && env.STAGING_DATABASE_URL != ''
+        run: |
+          docker rm -f restore-pg || true
+          rm -f backup.sql /tmp/restore.log
       - name: Document RTO/RPO reminder
         run: echo "RTO target: 2 hours · RPO target: 15 minutes (Supabase PITR). Confirm PITR is enabled for production before launch." >> "$GITHUB_STEP_SUMMARY"

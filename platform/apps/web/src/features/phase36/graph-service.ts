@@ -166,7 +166,14 @@ export async function getStudioGraphRun(auth: AuthContext, input: { threadId?: s
     run: sanitizeGraphRunForClient(run),
     checkpoints: checkpoints.map((cp) => sanitizeGraphCheckpointForClient(cp)).map((cp) => ({ id: cp.id, checkpoint_id: cp.checkpoint_id, sequence: cp.sequence, node: cp.node, next_node: cp.next_node, interrupted: cp.interrupted, terminated: cp.terminated, completedSteps: cp.completed_steps ?? [], createdAt: cp.created_at })),
     interrupts: interrupts.map((row) => sanitizeGraphInterruptForClient(row)),
-    events: events.map((event) => ({ id: event.id, event_type: event.event_type, node: event.node, detail: event.detail ?? {}, createdAt: event.created_at })),
+    events: events.map((event) => {
+      const detail = event.detail && typeof event.detail === "object" ? { ...(event.detail as Record<string, unknown>) } : {};
+      if ("changedPaths" in detail) {
+        detail.changedCount = Array.isArray(detail.changedPaths) ? detail.changedPaths.length : 0;
+        delete detail.changedPaths;
+      }
+      return { id: event.id, event_type: event.event_type, node: event.node, detail, createdAt: event.created_at };
+    }),
   };
 }
 

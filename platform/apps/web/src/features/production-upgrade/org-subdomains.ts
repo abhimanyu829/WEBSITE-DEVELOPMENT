@@ -39,8 +39,19 @@ export async function ensureOrgSubdomain(orgId: string): Promise<Record<string, 
     const existing = await store.getOne<Record<string, unknown>>("org_subdomains", { org_id: orgId });
     if (existing) return existing;
     const org = await store.requireOrg(orgId);
-    const taken = (await store.list<Record<string, unknown>>("org_subdomains", {}, { limit: 5000 })).map((row) => String(row.subdomain));
-    const reserved = (await store.list<Record<string, unknown>>("reserved_subdomains", {}, { limit: 1000 })).map((row) => String(row.slug));
+    const [orgSubRows, routeRows, dnsRows, reservedRows] = await Promise.all([
+      store.list<Record<string, unknown>>("org_subdomains", {}, { limit: 5000 }),
+      store.list<Record<string, unknown>>("cloudflare_tunnel_routes", {}, { limit: 5000 }),
+      store.list<Record<string, unknown>>("cloudflare_tunnel_dns_records", {}, { limit: 5000 }),
+      store.list<Record<string, unknown>>("reserved_subdomains", {}, { limit: 1000 }),
+    ]);
+    const labelOf = (hostname: string) => hostname.trim().toLowerCase().split(".")[0] ?? "";
+    const taken = Array.from(new Set([
+      ...orgSubRows.map((row) => String(row.subdomain).toLowerCase()),
+      ...routeRows.map((row) => labelOf(String(row.hostname ?? ""))).filter(Boolean),
+      ...dnsRows.map((row) => labelOf(String(row.hostname ?? ""))).filter(Boolean),
+    ]));
+    const reserved = reservedRows.map((row) => String(row.slug));
     const locks = slugLockStore();
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const allocated = allocateSubdomainCandidate({
@@ -49,7 +60,8 @@ export async function ensureOrgSubdomain(orgId: string): Promise<Record<string, 
         reserved,
         fallback: `org-${orgId.slice(0, 8)}`,
       });
-      const acquired = await acquireSlugLock(locks, allocated.subdomain, orgId, { reason: "subdomain_allocation" });
+      const expiresAt = new Date(Date.now() + 60_000).toISOString();
+      const acquired = await acquireSlugLock(locks, allocated.subdomain, orgId, { reason: "subdomain_allocation", expiresAt });
       if (!acquired.acquired) {
         taken.push(allocated.subdomain);
         continue;
@@ -62,7 +74,10 @@ export async function ensureOrgSubdomain(orgId: string): Promise<Record<string, 
           return raced;
         }
         const conflictSub = await store.getOne<Record<string, unknown>>("org_subdomains", { subdomain: allocated.subdomain });
-        if (conflictSub) {
+        const conflictRoute = await store.getOne<Record<string, unknown>>("cloudflare_tunnel_routes", { hostname: allocated.fullDomain });
+        const conflictDnsRows = await store.list<Record<string, unknown>>("cloudflare_tunnel_dns_records", { hostname: allocated.fullDomain }, { limit: 10 });
+        const conflictDns = conflictDnsRows.find((r) => r.status !== "deleted");
+        if (conflictSub || conflictRoute || conflictDns) {
           taken.push(allocated.subdomain);
           await releaseSlugLock(locks, allocated.subdomain, orgId);
           continue;

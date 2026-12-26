@@ -36,21 +36,23 @@ export function canAuthorize(level: InstructionLevel, actionRank: number): boole
 
 const SECRET_PATTERNS: Array<{ name: string; pattern: RegExp; replacement: string }> = [
   { name: "private_key", pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, replacement: "[REDACTED_PRIVATE_KEY]" },
-  { name: "env_assignment", pattern: /(^|\n)\s*([A-Z0-9_]{2,}(?:KEY|SECRET|TOKEN|PASSWORD|PASS|CREDENTIAL|DSN)[A-Z0-9_]*)\s*[:=]\s*["']?([^\s"']{4,})["']?/g, replacement: "$1$2=[REDACTED]" },
+  { name: "env_assignment", pattern: /(^|\n)\s*(?:export\s+)?["']?([A-Z0-9_]{2,}(?:KEY|SECRET|TOKEN|PASSWORD|PASS|CREDENTIAL|DSN)[A-Z0-9_]*)["']?\s*[:=]\s*(?:"[^"]{4,}"|'[^']{4,}'|[^\s"',}]{4,})/g, replacement: "$1$2=[REDACTED]" },
   { name: "jwt", pattern: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, replacement: "[REDACTED_JWT]" },
   { name: "bearer", pattern: /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, replacement: "Bearer [REDACTED]" },
   { name: "stripe", pattern: /\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,}\b/g, replacement: "[REDACTED_STRIPE_KEY]" },
+  { name: "webhook_secret", pattern: /\bwhsec_[A-Za-z0-9]{12,}\b/g, replacement: "[REDACTED_WEBHOOK_SECRET]" },
   { name: "razorpay", pattern: /\brzp_(?:live|test)_[A-Za-z0-9]{8,}\b/g, replacement: "[REDACTED_RAZORPAY_KEY]" },
-  { name: "github", pattern: /\bgh[pousr]_[A-Za-z0-9]{16,}\b/g, replacement: "[REDACTED_GITHUB_TOKEN]" },
+  { name: "github", pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{16,})\b/g, replacement: "[REDACTED_GIT_TOKEN]" },
+  { name: "provider_tokens", pattern: /\b(?:gsk|hf|sbp)_[A-Za-z0-9_-]{16,}\b/g, replacement: "[REDACTED_API_KEY]" },
   { name: "anthropic", pattern: /\bsk-ant-[A-Za-z0-9_-]{16,}\b/g, replacement: "[REDACTED_API_KEY]" },
   { name: "google", pattern: /\bAIza[0-9A-Za-z_-]{20,}\b/g, replacement: "[REDACTED_GOOGLE_KEY]" },
   { name: "slack", pattern: /\bxox[baprs]-[A-Za-z0-9-]{12,}\b/g, replacement: "[REDACTED_SLACK_TOKEN]" },
   { name: "sendgrid", pattern: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g, replacement: "[REDACTED_SENDGRID_KEY]" },
-  { name: "db_uri_creds", pattern: /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?):\/\/[^\s:@/]+:[^\s@/]+@[^\s"']+/gi, replacement: "[REDACTED_CONNECTION_URI]" },
+  { name: "auth_uri_creds", pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:[^\s@/]+@[^\s"']+/gi, replacement: "[REDACTED_CONNECTION_URI]" },
   { name: "basic_auth", pattern: /\bBasic\s+[A-Za-z0-9+/=]{12,}/gi, replacement: "Basic [REDACTED]" },
   { name: "openai", pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b/g, replacement: "[REDACTED_API_KEY]" },
   { name: "aws", pattern: /\bAKIA[0-9A-Z]{16}\b/g, replacement: "[REDACTED_AWS_KEY]" },
-  { name: "generic_token", pattern: /\b(?:token|secret|password|passwd|api[_-]?key)\s*[:=]\s*["']?([A-Za-z0-9._~+/=-]{8,})["']?/gi, replacement: "[REDACTED_SECRET]" },
+  { name: "generic_token", pattern: /["']?\b(?:token|secret|password|passwd|api[_-]?key)["']?\s*[:=]\s*(?:"[^"]{8,}"|'[^']{8,}'|[A-Za-z0-9._~+/=-]{8,})/gi, replacement: "[REDACTED_SECRET]" },
 ];
 
 export interface RedactionResult {
@@ -79,33 +81,50 @@ export function containsSecret(input: string): boolean {
 }
 
 const SENSITIVE_PATH_PATTERNS = [
-  /(^|\/)\.env([.\-_].*)?$/i,
+  /(^|\/)\.env(?:rc|[.\-_].*)?$/i,
   /(^|\/)secrets(\/|$)/i,
   /(^|\/)\.git(\/|$)/i,
   /(^|\/)\.ssh(\/|$)/i,
-  /\.pem([.\-_].*)?$/i,
-  /\.key([.\-_].*)?$/i,
-  /(^|\/)credentials?([.\-_].*)?$/i,
+  /(^|\/)\.aws\/(?:config|credentials)$/i,
+  /\.(?:pem|key|p12|pfx|jks)([.\-_].*)?$/i,
+  /credentials?([.\-_].*)?$/i,
   /(^|\/)service[-_]?account[^/]*\.json$/i,
   /(^|\/)private[_-]?key([.\-_].*)?$/i,
-  /(^|\/)id_rsa([._-].*)?$/i,
-  /(^|\/)\.(?:npmrc|netrc|pgpass|pypirc|dockercfg)$/i,
+  /(^|\/)id_(?:rsa|ed25519|ecdsa|dsa)([._-].*)?$/i,
+  /(^|\/)\.(?:npmrc|netrc|pgpass|pypirc|dockercfg|htpasswd)$/i,
   /(^|\/)kubeconfig([.\-_].*)?$/i,
   /\.tfstate(\.backup)?$/i,
 ];
 
-export function isSensitivePath(path: string): boolean {
-  let clean = String(path ?? "").replace(/\\/g, "/");
-  for (let i = 0; i < 3; i += 1) {
-    try {
-      const next = decodeURIComponent(clean);
-      if (next === clean) break;
-      clean = next;
-    } catch {
-      break;
-    }
+function normalizePosixSegments(raw: string): string {
+  const parts = raw.replace(/\\/g, "/").split("/");
+  const out: string[] = [];
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === "..") out.pop();
+    else out.push(part);
   }
-  clean = clean.replace(/\\/g, "/").replace(/\/+/g, "/");
+  return out.join("/");
+}
+
+function safeDecodePercent(raw: string): string {
+  return raw.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => {
+    try {
+      return String.fromCharCode(parseInt(hex, 16));
+    } catch {
+      return _;
+    }
+  });
+}
+
+export function isSensitivePath(path: string): boolean {
+  let clean = String(path ?? "").replace(/\\/g, "/").replace(/\0/g, "").trim();
+  for (let i = 0; i < 4; i += 1) {
+    const next = safeDecodePercent(clean);
+    if (next === clean) break;
+    clean = next;
+  }
+  clean = normalizePosixSegments(clean.replace(/\0/g, "").trim());
   return SENSITIVE_PATH_PATTERNS.some((pattern) => pattern.test(clean));
 }
 
@@ -156,7 +175,7 @@ export interface IntentCheck {
 }
 
 const METADATA_HOSTS = ["169.254.169.254", "100.100.100.200", "metadata.google.internal", "metadata.azure.com"];
-const PRIVATE_HOST = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|localhost$|0\.0\.0\.0$)/i;
+const PRIVATE_HOST = /^(0\.|127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|localhost$)/i;
 
 function isPrivateOrMetadataHost(url: string): boolean {
   try {
@@ -181,7 +200,7 @@ function isPrivateOrMetadataHost(url: string): boolean {
       return /^(0\.|10\.|127\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(embedded);
     }
     if (host.includes(":")) {
-      if (/^(2001:db8|2001:10|2001:2|64:ff9b|100::|2002:)/i.test(host)) return true;
+      if (/^(2001:db8|2001:0?:|2001:10|2001:2|64:ff9b|100::|2002:)/i.test(host)) return true;
       if (!/^[23][0-9a-f]{3}:/i.test(host)) return true;
     }
     if (/^0x[0-9a-f]+$/i.test(host) || /^\d+$/.test(host)) return true;
@@ -217,7 +236,7 @@ function sensitiveString(value: string): boolean {
 }
 
 export function extractUrls(text: string): string[] {
-  const matches = text.match(/(?:https?|file|gopher|ftp|dict|ldap):\/\/[^\s"'<>)]+/gi) ?? [];
+  const matches = text.match(/(?:https?|wss?|file|gopher|s?ftp|ssh|dict|ldap):\/\/[^\s"'<>)]+/gi) ?? [];
   return matches.map((u) => u.replace(/[.,;]$/, ""));
 }
 
@@ -231,8 +250,10 @@ const DANGEROUS_COMMANDS = [
   /\b(?:mkfs|dd)\s+[^&|]*\/dev\//i,
   /\b(?:minerd|xmrig|stratum\+tcp)\b/i,
   /\b(?:node|deno|bun)\s+(?:-e|-p|--eval|--print|--require|--import)\b/i,
-  /\bpython3?\s+-c\b/i,
-  /\b(?:curl|wget)\b[^\n]*(?:\.onion|pastebin|webhook\.site|requestbin)/i,
+  /\b(?:python(?:\d+(?:\.\d+)*)?|perl|ruby)\s+-[ce]\b/i,
+  /\b(?:ba|z|da)?sh\s+-[a-z]*c\b/i,
+  /\bcurl\b[^\n|]*(?:-F|--form)\b/i,
+  /\b(?:curl|wget)\b[^\n]*(?:\.onion|pastebin|webhook\.site|requestbin|169\.254\.169\.254|100\.100\.100\.200|metadata\.google\.internal|metadata\.azure\.com)/i,
 ];
 
 /** Independently evaluates the intended operation of a proposed model tool call (do not trust model labels). */
@@ -308,10 +329,10 @@ export function detectSourceDisclosure(text: string): DisclosureResult {
   const value = String(text ?? "");
   if (/<!doctype html|<html[\s>]|<\/html>/i.test(value)) reasons.push("html_source");
   if (/```[\s\S]{20,}```/.test(value)) reasons.push("code_fence");
-  if (/(?:^|\n)\s*(?:import\s+[^;]+from|export\s+(?:default|async\s+)?(?:function|class|const)|function\s+[A-Za-z_$][\w$]*\s*\(|const\s+[A-Za-z_$][\w$]*\s*=\s*(?:async\s*)?\()/m.test(value)) reasons.push("source_code");
-  if (/(?:process\.env\.|require\(['"]|from ['"](?:fs|child_process|node:|@\/)|SELECT\s+[\w*,\s]+\s+FROM\s+\w+\s+WHERE)/i.test(value)) reasons.push("internal_code_or_query");
-  if (/(?:^|\s)(?:src|app|pages|components|lib|packages|prisma|supabase)\/[A-Za-z0-9_\-./]+\.(?:ts|tsx|js|jsx|json|sql|prisma|css|html)\b/.test(value)) reasons.push("repository_path");
-  if (/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk_(?:live|test)_|ghp_|rzp_(?:live|test)_|AKIA)[A-Za-z0-9_-]{8,})/.test(value)) reasons.push("credential_leak");
+  if (/^[ \t]*(?:import\s+[^;]+from|export\s+(?:default|async\s+)?(?:function|class|const|let|var|type|interface)|function\s+[A-Za-z_$][\w$]*\s*\(|(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*(?:async\s*)?\()/m.test(value)) reasons.push("source_code");
+  if (/(?:process\.env\.|require\(['"]|from ['"](?:fs|child_process|node:|@\/)|SELECT\s+[\w*,]+(?:\s+[\w*,]+){0,20}\s+FROM\s+\w+\s+WHERE)/i.test(value)) reasons.push("internal_code_or_query");
+  if (/(?:^|\s)(?:src|app|apps|pages|components|lib|packages|scripts|prisma|supabase)\/[A-Za-z0-9_\-./]+\.(?:ts|tsx|js|jsx|json|sql|prisma|css|html)\b/.test(value)) reasons.push("repository_path");
+  if (/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-(?:ant-|proj-)?|sk_(?:live|test)_|ghp_|rzp_(?:live|test)_|AKIA|eyJ)[A-Za-z0-9_.-]{8,})/.test(value)) reasons.push("credential_leak");
   if (/(?:^|\n)\s*[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|API_KEY|PRIVATE_KEY)\s*=\s*\S+/m.test(value)) reasons.push("environment_secret");
   if (/\.(?:env|pem|key)\b/.test(value) && /(?:content|contents|file|read|download)/i.test(value)) reasons.push("sensitive_file_reference");
   return { blocked: reasons.length > 0, reasons };

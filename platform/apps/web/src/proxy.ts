@@ -92,6 +92,20 @@ export default async function proxy(request: NextRequest, event: NextFetchEvent)
     redirect.headers.set("x-request-id", requestId);
     return redirect;
   }
+  if (
+    !clerkEnabled &&
+    !env.isDemoMode &&
+    request.nextUrl.pathname.startsWith("/api/") &&
+    request.nextUrl.pathname !== "/api/health" &&
+    request.nextUrl.pathname !== "/api/auth/whoami" &&
+    !request.nextUrl.pathname.startsWith("/api/webhooks/") &&
+    !request.nextUrl.pathname.startsWith("/api/cron/")
+  ) {
+    return NextResponse.json(
+      { error: { code: "UNAUTHENTICATED", message: "Authentication is not configured." } },
+      { status: 401, headers: { "x-request-id": requestId } },
+    );
+  }
 
   let response: Response | undefined;
   if (clerkHandler) {

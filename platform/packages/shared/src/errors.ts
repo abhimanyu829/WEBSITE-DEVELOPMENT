@@ -16,6 +16,13 @@ export type ErrorCode =
   | "BUILD_FAILED"
   | "PAYMENT_ERROR"
   | "INVALID_SIGNATURE"
+  | "BILLING_PROFILE_MISSING"
+  | "BILLING_PROFILE_INCOMPLETE"
+  | "BILLING_EMAIL_UNVERIFIED"
+  | "BILLING_VERIFICATION_NOT_FOUND"
+  | "BILLING_VERIFICATION_EXPIRED"
+  | "BILLING_VERIFICATION_INVALID"
+  | "BILLING_VERIFICATION_TOO_MANY_ATTEMPTS"
   | "DEMO_DISABLED"
   | "FEATURE_RESTRICTED"
   | "CAPACITY_EXHAUSTED"
@@ -99,7 +106,12 @@ export function isAppError(error: unknown): error is AppError {
 
 export function errorResponse(error: unknown): Response {
   if (isAppError(error)) {
-    return Response.json(error.toJSON(), { status: error.status });
+    const payload = error.toJSON();
+    const redirectTo =
+      error.details && typeof error.details === "object" && typeof (error.details as { redirectTo?: unknown }).redirectTo === "string"
+        ? (error.details as { redirectTo: string }).redirectTo
+        : undefined;
+    return Response.json(redirectTo ? { ...payload, redirectTo } : payload, { status: error.status });
   }
   const message = error instanceof Error ? error.message : "Unexpected error";
   return Response.json(

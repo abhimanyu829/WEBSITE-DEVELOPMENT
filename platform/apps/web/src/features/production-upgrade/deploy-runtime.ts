@@ -10,6 +10,7 @@ import {
 } from "@getlayers/load-balancer";
 import type { SandboxAdapter } from "@getlayers/sandbox-adapters";
 import { deriveSubdomainSlug, fullDomainFor } from "@getlayers/subdomains";
+import { validateServerHealthCheckUrl } from "@getlayers/cloudflare-tunnels";
 import { resolveServingSandboxAdapter } from "./sandbox-adapters";
 import {
   evaluateDeploymentFeature,
@@ -164,10 +165,17 @@ async function pushToSelfHostedServer(input: {
   }
   const origin = (server.originUrl ?? "").replace(/\/+$/, "");
   if (!origin) throw new AppError("PROVIDER_NOT_CONFIGURED", `Deployment server ${server.name} has no origin URL.`, 503, { code: "PROVIDER_NOT_CONFIGURED" });
+  const parsedOrigin = validateServerHealthCheckUrl(origin);
+  if (!parsedOrigin.startsWith("https://")) {
+    throw new AppError("VALIDATION_ERROR", `Deployment server ${server.name} origin URL must use https.`, 400, { code: "INVALID_ORIGIN_URL" });
+  }
   const serverToken = input.deps?.envLookup?.("SELF_HOSTED_DEPLOY_TOKEN") ?? readEnv("SELF_HOSTED_DEPLOY_TOKEN") ?? "";
+  if (!serverToken && (readEnv("NODE_ENV") === "production" || !input.deps?.fetchImpl && readEnv("NODE_ENV") !== "test")) {
+    throw new AppError("PROVIDER_NOT_CONFIGURED", "SELF_HOSTED_DEPLOY_TOKEN is required for non-managed self-hosted deployments.", 503, { code: "PROVIDER_NOT_CONFIGURED" });
+  }
   let response: Response;
   try {
-    response = await runtimeFetch(input.deps)(`${origin}/__getlayers/deploy`, {
+    response = await runtimeFetch(input.deps)(`${parsedOrigin.replace(/\/+$/, "")}/__getlayers/deploy`, {
       method: "POST",
       redirect: "error",
       headers: {

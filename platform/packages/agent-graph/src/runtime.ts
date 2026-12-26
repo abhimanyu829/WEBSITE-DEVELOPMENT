@@ -315,15 +315,24 @@ function defaultToolExecutor(): GraphToolExecutor {
     const tool = call.tool;
     if (tool === "files.read") {
       const path = typeof call.args.path === "string" ? call.args.path : "";
-      const files = await store.getProjectFiles(String(ctx.projectId ?? ""));
+      if (!ctx.projectId) throw new AppError("VALIDATION_ERROR", "projectId is required.", 400);
+      const project = await store.getProject(ctx.projectId);
+      if (!project || project.org_id !== ctx.orgId) throw new AppError("NOT_FOUND", "Project not found.", 404);
+      const { isSensitivePath } = await import("@getlayers/context-security");
+      if (isSensitivePath(path)) throw new AppError("FILE_EXCLUDED", "Sensitive file cannot be read.", 403);
+      const files = await store.getProjectFiles(ctx.projectId);
       const file = files.find((candidate) => candidate.path === path);
       if (!file) throw new AppError("NOT_FOUND", `File \"${path}\" was not found.`, 404);
       return { summary: `Read ${path} (${file.content.length} bytes). Raw content withheld from user output.`, changedPaths: [] };
     }
     if (tool === "files.write" || tool === "files.create" || tool === "design.tokens.update" || tool === "docs.write" || tool === "database.migration.create") {
       const path = typeof call.args.path === "string" ? call.args.path : tool === "database.migration.create" ? "supabase/migrations/agent_generated.sql" : "src/App.tsx";
+      const { isSensitivePath } = await import("@getlayers/context-security");
+      if (isSensitivePath(path)) throw new AppError("FILE_EXCLUDED", "Sensitive file cannot be modified.", 403);
       const content = typeof call.args.content === "string" ? call.args.content : JSON.stringify(call.args.tokens ?? { updated: true }, null, 2);
       if (!ctx.projectId) return { summary: `Prepared ${path} without a project workspace.`, changedPaths: [path] };
+      const project = await store.getProject(ctx.projectId);
+      if (!project || project.org_id !== ctx.orgId) throw new AppError("NOT_FOUND", "Project not found.", 404);
       const files = await store.getProjectFiles(ctx.projectId);
       const exists = files.some((file) => file.path === path);
       await store.applyFileOperations({
@@ -338,8 +347,12 @@ function defaultToolExecutor(): GraphToolExecutor {
     }
     if (tool === "deploy.config.update") {
       const path = typeof call.args.path === "string" ? call.args.path : ".github/workflows/deploy.yml";
+      const { isSensitivePath } = await import("@getlayers/context-security");
+      if (isSensitivePath(path)) throw new AppError("FILE_EXCLUDED", "Sensitive file cannot be modified.", 403);
       const content = typeof call.args.content === "string" ? call.args.content : "name: deploy\non: workflow_dispatch\n";
       if (ctx.projectId) {
+        const project = await store.getProject(ctx.projectId);
+        if (!project || project.org_id !== ctx.orgId) throw new AppError("NOT_FOUND", "Project not found.", 404);
         const files = await store.getProjectFiles(ctx.projectId);
         const exists = files.some((file) => file.path === path);
         await store.applyFileOperations({
@@ -370,7 +383,11 @@ function defaultToolExecutor(): GraphToolExecutor {
     }
     if (tool === "files.delete") {
       const path = typeof call.args.path === "string" ? call.args.path : "";
+      const { isSensitivePath } = await import("@getlayers/context-security");
+      if (isSensitivePath(path)) throw new AppError("FILE_EXCLUDED", "Sensitive file cannot be deleted.", 403);
       if (path && ctx.projectId) {
+        const project = await store.getProject(ctx.projectId);
+        if (!project || project.org_id !== ctx.orgId) throw new AppError("NOT_FOUND", "Project not found.", 404);
         await store.applyFileOperations({
           orgId: ctx.orgId,
           projectId: ctx.projectId,
@@ -408,16 +425,39 @@ export function sanitizePlanForClient(value: unknown): Array<Record<string, unkn
   });
 }
 
+function sanitizeCompletedStepsForClient(steps: unknown): Array<Record<string, unknown>> {
+  if (!Array.isArray(steps)) return [];
+  return steps.map((raw) => {
+    const step = asObject(raw);
+    return {
+      ...(step.stepIndex !== undefined ? { stepIndex: step.stepIndex } : {}),
+      ...(step.node !== undefined ? { node: step.node } : {}),
+      ...(step.agentKey !== undefined ? { agentKey: step.agentKey } : {}),
+      ...(step.threadId !== undefined ? { threadId: step.threadId } : {}),
+      ...(step.summary !== undefined ? { summary: sanitizeGraphOutput(String(step.summary), 500) } : {}),
+      ...(step.reason !== undefined ? { reason: sanitizeGraphOutput(String(step.reason), 300) } : {}),
+      ...(step.skipped !== undefined ? { skipped: Boolean(step.skipped) } : {}),
+      ...(step.approvedDecision !== undefined ? { approvedDecision: step.approvedDecision } : {}),
+      ...(step.interruptId !== undefined ? { interruptId: step.interruptId } : {}),
+      ...(step.untrustedLabeled !== undefined ? { untrustedLabeled: sanitizeGraphOutput(String(step.untrustedLabeled), 400) } : {}),
+      ...(Array.isArray(step.changedPaths) ? { changedPaths: step.changedPaths, changedCount: step.changedPaths.length } : {}),
+    };
+  });
+}
+
 export function sanitizeGraphRunForClient(row: Record<string, unknown>): Record<string, unknown> {
   const view = viewOfRun(row);
   const input = asObject(view.input);
   const stateData = asObject(view.state_data);
-  const safeInput = {
+  const safeInput: Record<string, unknown> = {
     ...input,
+    ...(input.prompt !== undefined ? { prompt: "[withheld]" } : {}),
     ...(Array.isArray(input.plan) ? { plan: sanitizePlanForClient(input.plan) } : {}),
   };
   const safeState: Record<string, unknown> = {
     ...stateData,
+    ...(stateData.prompt !== undefined ? { prompt: "[withheld]" } : {}),
+    ...(Array.isArray(stateData.completedSteps) ? { completedSteps: sanitizeCompletedStepsForClient(stateData.completedSteps) } : {}),
     ...(Array.isArray(stateData.plan) ? { plan: sanitizePlanForClient(stateData.plan) } : {}),
   };
   if (stateData.pendingStep && typeof stateData.pendingStep === "object") {
@@ -428,6 +468,7 @@ export function sanitizeGraphRunForClient(row: Record<string, unknown>): Record<
     ...view,
     input: safeInput,
     state_data: safeState,
+    completed_steps: sanitizeCompletedStepsForClient(view.completed_steps),
     output_summary: view.output_summary ? sanitizeGraphOutput(String(view.output_summary), 800) : view.output_summary,
   };
 }
@@ -436,7 +477,10 @@ export function sanitizeGraphInterruptForClient(row: Record<string, unknown>): R
   const proposed = asObject(row.proposed_call);
   const payload = asObject(row.decision_payload);
   const edited = payload.editedCall;
-  const safePayload: Record<string, unknown> = { ...payload };
+  const safePayload: Record<string, unknown> = {
+    ...payload,
+    ...(payload.response !== undefined ? { response: sanitizeGraphOutput(String(payload.response), 400) } : {}),
+  };
   if (edited && typeof edited === "object") {
     const editedObject = asObject(edited);
     safePayload.editedCall = { ...editedObject, ...(editedObject.args !== undefined ? { args: sanitizeToolCallForClient({ args: editedObject.args }).args } : {}) };
@@ -454,13 +498,15 @@ export function sanitizeGraphCheckpointForClient(row: Record<string, unknown>): 
   const state = asObject(row.state);
   const safeState: Record<string, unknown> = {
     ...state,
+    ...(state.prompt !== undefined ? { prompt: "[withheld]" } : {}),
+    ...(Array.isArray(state.completedSteps) ? { completedSteps: sanitizeCompletedStepsForClient(state.completedSteps) } : {}),
     ...(Array.isArray(state.plan) ? { plan: sanitizePlanForClient(state.plan) } : {}),
   };
   if (state.pendingStep && typeof state.pendingStep === "object") {
     const pending = asObject(state.pendingStep);
     safeState.pendingStep = { ...pending, ...(pending.toolCall !== undefined ? { toolCall: sanitizeToolCallForClient(pending.toolCall) } : {}) };
   }
-  return { ...row, state: safeState, completed_steps: Array.isArray(row.completed_steps) ? row.completed_steps : [] };
+  return { ...row, state: safeState, completed_steps: sanitizeCompletedStepsForClient(row.completed_steps) };
 }
 
 function viewOfRun(row: Record<string, unknown>): Record<string, unknown> {
@@ -598,7 +644,7 @@ async function markChild(ctx: { orgId: string; childThreadId: string }, patch: R
   await getStore().updateRows("graph_runs", { org_id: ctx.orgId, thread_id: ctx.childThreadId }, { ...patch, updated_at: nowIso() });
 }
 
-async function failRun(ctx: ExecutionContext, input: { reasonCode: string; message: string; state?: "BLOCKED" | "FAILED"; checkpoint: Record<string, unknown>; completed: Array<Record<string, unknown>>; statePayload: Record<string, unknown>; node: string; nextNode: string | null }): Promise<GraphExecutionOutcome> {
+async function failRun(ctx: ExecutionContext, input: { reasonCode: string; message: string; state?: "BLOCKED" | "FAILED"; checkpoint: Record<string, unknown>; completed: Array<Record<string, unknown>>; statePayload: Record<string, unknown>; node: string; nextNode: string | null; denied?: ToolPolicyResult | null }): Promise<GraphExecutionOutcome> {
   const store = getStore();
   const state = input.state ?? "FAILED";
   const safeMessage = sanitizeGraphOutput(input.message, 400);
@@ -628,7 +674,7 @@ async function failRun(ctx: ExecutionContext, input: { reasonCode: string; messa
   return {
     run: viewOfRun(updated ?? (await store.getOne<Record<string, unknown>>("graph_runs", { id: ctx.runId })) ?? {}),
     interrupt: null,
-    denied: input.state === "BLOCKED" ? null : null,
+    denied: input.denied ?? null,
     checkpoints: [checkpoint],
   };
 }
@@ -692,7 +738,7 @@ async function executeLoop(ctx: ExecutionContext, input: {
       const denied = authorized.find((item) => item.policy.decision === "deny");
       if (denied) {
         await markChild({ orgId: ctx.orgId, childThreadId: denied.childThreadId }, { state: "BLOCKED", status: "blocked", error_code: denied.policy.reasonCode, error_message: sanitizeGraphOutput(denied.policy.reason, 300), finished_at: nowIso() });
-        return failRun(ctx, { reasonCode: denied.policy.reasonCode, message: denied.policy.reason, state: "BLOCKED", checkpoint, completed, statePayload: { ...input.statePayloadBase, completedSteps: completed }, node: denied.step.node, nextNode: denied.step.node });
+        return failRun(ctx, { reasonCode: denied.policy.reasonCode, message: denied.policy.reason, state: "BLOCKED", checkpoint, completed, statePayload: { ...input.statePayloadBase, completedSteps: completed }, node: denied.step.node, nextNode: denied.step.node, denied: denied.policy });
       }
       const executions = await Promise.all(authorized.map(async (item) => {
         const exec = await ctx.executor(item.step.toolCall, {
@@ -735,6 +781,7 @@ async function executeLoop(ctx: ExecutionContext, input: {
       done.clear();
       for (const item of authorized) done.add(item.index);
     } catch (error) {
+      if (error instanceof AppError && error.code === "FEATURE_RESTRICTED") throw error;
       const appError = error instanceof AppError ? error : new AppError("AGENT_FAILED", error instanceof Error ? error.message : "Parallel execution failed.", 500);
       return failRun(ctx, { reasonCode: appError.code, message: appError.message, checkpoint, completed, statePayload: { ...input.statePayloadBase, completedSteps: completed }, node: "supervisor.parallel_batch", nextNode: "supervisor.finalize" });
     }
@@ -779,12 +826,14 @@ async function executeLoop(ctx: ExecutionContext, input: {
       if (authorized.policy.decision === "deny") {
         lastDenied = authorized.policy;
         await markChild({ orgId: ctx.orgId, childThreadId: authorized.childThreadId }, { state: "BLOCKED", status: "blocked", error_code: authorized.policy.reasonCode, error_message: sanitizeGraphOutput(authorized.policy.reason, 300), finished_at: nowIso() });
-        return failRun(ctx, { reasonCode: authorized.policy.reasonCode, message: authorized.policy.reason, state: "BLOCKED", checkpoint, completed, statePayload: { ...input.statePayloadBase, completedSteps: completed, lastPolicyDecisionId: authorized.policy.policyDecisionId }, node: step.node, nextNode: step.node });
+        return failRun(ctx, { reasonCode: authorized.policy.reasonCode, message: authorized.policy.reason, state: "BLOCKED", checkpoint, completed, statePayload: { ...input.statePayloadBase, completedSteps: completed, lastPolicyDecisionId: authorized.policy.policyDecisionId }, node: step.node, nextNode: step.node, denied: authorized.policy });
       }
 
       if (authorized.policy.decision === "require_approval") {
         if (isApprovedStep) {
-          // Approval flag path (if reauthorize returned allow already handled above).
+          // Fail closed: an approved step must return allow after reauthorization.
+          await markChild({ orgId: ctx.orgId, childThreadId: authorized.childThreadId }, { state: "BLOCKED", status: "blocked", error_code: "APPROVAL_REQUIRED", error_message: "Re-authorization still requires approval.", finished_at: nowIso() });
+          return failRun(ctx, { reasonCode: "APPROVAL_REQUIRED", message: "Approved step could not be re-authorized without additional approval.", state: "BLOCKED", checkpoint, completed, statePayload: { ...input.statePayloadBase, completedSteps: completed, lastPolicyDecisionId: authorized.policy.policyDecisionId }, node: step.node, nextNode: step.node, denied: authorized.policy });
         } else {
           sequence += 1;
           checkpoint = await saveCheckpoint({
@@ -902,6 +951,7 @@ async function executeLoop(ctx: ExecutionContext, input: {
       });
       await emitGraphEvent({ orgId: ctx.orgId, threadId: ctx.threadId, runId: ctx.runId, eventType: "graph.step.completed", node: step.node, detail: { stepIndex: index, agentKey: step.agentKey, childThreadId: authorized.childThreadId, changedPaths: exec.changedPaths ?? [] } });
     } catch (error) {
+      if (error instanceof AppError && error.code === "FEATURE_RESTRICTED") throw error;
       const appError = error instanceof AppError ? error : new AppError("AGENT_FAILED", error instanceof Error ? error.message : "Agent step failed.", 500);
       return failRun(ctx, { reasonCode: appError.code, message: appError.message, checkpoint, completed, statePayload: { ...input.statePayloadBase, completedSteps: completed, stepIndex: index }, node: step.node, nextNode: step.node });
     }
@@ -953,7 +1003,9 @@ async function reauthorizeApproved(ctx: ExecutionContext, step: GraphPlanStep, i
   if (!agent) throw new AppError("AGENT_NOT_CONFIGURED", `Agent \"${step.agentKey}\" is not registered.`, 404);
   const parentPayload = (await verifyTaskToken(ctx.parentToken)).payload;
   const allowedTools = agent.allowedTools.filter((tool) => parentPayload.allowed_tools.includes(tool));
-  if (!allowedTools.includes(step.toolCall.tool)) allowedTools.push(step.toolCall.tool);
+  if (!allowedTools.includes(step.toolCall.tool)) {
+    throw new AppError("FORBIDDEN", `Approved tool "${step.toolCall.tool}" is not allowed by parent task token.`, 403);
+  }
   const fresh = await issueTaskToken({
     orgId: ctx.orgId,
     taskId: ctx.taskId,
@@ -966,6 +1018,9 @@ async function reauthorizeApproved(ctx: ExecutionContext, step: GraphPlanStep, i
     metadata: { parentTokenId: parentPayload.token_id, stepIndex: index, approvedInterruptId: interruptId, replacesTokenId: childTokenId },
   });
   await getStore().updateRows("graph_runs", { org_id: ctx.orgId, thread_id: childThreadId }, { token_id: fresh.tokenId, state: "RUNNING", status: "running", updated_at: nowIso() });
+  if (childTokenId) {
+    await getStore().updateRows("agent_task_tokens", { token_id: childTokenId, org_id: ctx.orgId, revoked_at: null }, { revoked_at: nowIso() });
+  }
   return evaluateToolCallPolicy({
     token: fresh.token,
     orgId: ctx.orgId,

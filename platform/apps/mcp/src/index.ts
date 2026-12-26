@@ -166,6 +166,7 @@ async function callGateway(tool: string, args: unknown, rawKey: string): Promise
     if (INTERNAL_SECRET) headers["x-internal-secret"] = INTERNAL_SECRET;
     const response = await fetch(`${GETLAYERS_API_URL}/api/internal/mcp/execute`, {
       method: "POST",
+      redirect: "error",
       headers,
       body: JSON.stringify({ tool, args: args ?? {} }),
       signal: AbortSignal.timeout(120_000),
@@ -180,7 +181,7 @@ async function callGateway(tool: string, args: unknown, rawKey: string): Promise
   } catch (error) {
     logger.error({ tool, durationMs: Date.now() - started, err: error instanceof Error ? error.message : String(error) }, "mcp gateway unreachable");
     return {
-      text: JSON.stringify({ ok: false, error: { code: "GATEWAY_UNREACHABLE", message: error instanceof Error ? error.message : "Could not reach the ABHIBHIDEVELOPER API" } }),
+      text: JSON.stringify({ ok: false, error: { code: "GATEWAY_UNREACHABLE", message: "Could not reach the ABHIBHIDEVELOPER API." } }),
       isError: true,
     };
   }
@@ -217,7 +218,24 @@ function buildMcpServer(rawKey: string): Server {
 }
 
 async function handleMcpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+  const origin = req.headers.origin;
+  if (origin) {
+    let allowed = false;
+    try {
+      const parsedOrigin = new URL(origin);
+      const apiOrigin = new URL(GETLAYERS_API_URL).origin.toLowerCase();
+      const isProd = env.nodeEnv === "production";
+      const isLocalOrigin = !isProd && (parsedOrigin.hostname.toLowerCase() === "localhost" || parsedOrigin.hostname.toLowerCase() === "127.0.0.1");
+      allowed = parsedOrigin.origin.toLowerCase() === apiOrigin || isLocalOrigin;
+    } catch {
+      allowed = false;
+    }
+    if (!allowed) {
+      sendJson(res, 403, { error: "Origin not allowed." });
+      return;
+    }
+  }
+  const url = new URL(req.url || "/", "http://127.0.0.1");
   try {
     if (url.pathname === "/health" && req.method === "GET") {
       // Lightweight liveness only; never reflect upstream payload or trigger

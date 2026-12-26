@@ -47,17 +47,18 @@ export async function getAuthContext(): Promise<AuthContext> {
     const org = await store.requireOrg(identity.orgId);
     if (org.suspended_at) throw new AppError("WORKSPACE_QUARANTINED", "This workspace is suspended by a platform administrator.", 403);
     // Server-authoritative Secret Admin gate: only live allowlisted Clerk emails
-    // are platform admins. DB profile flags and Clerk platform_admin claims are
-    // intentionally ignored (stale claims cannot grant access).
+    // are platform admins / elevated admins. DB flags and Clerk JWT claims are
+    // intentionally ignored (stale claims cannot retain access after revocation).
     const isPlatformAdmin = isPlatformAdminEmail(email);
-    const isElevatedAdmin = isPlatformAdmin && Boolean(claims.platform_admin_elevated === true || env.platformElevatedAdminEmails.includes(email.toLowerCase()));
-    // Allowlisted admins keep access to the admin panel; destructive actions
-    // still require the separate elevated allowlist or claim.
+    const isElevatedAdmin = isPlatformAdmin && env.platformElevatedAdminEmails.includes(email.toLowerCase());
+    // Allowlisted admins keep non-destructive access to the admin panel;
+    // destructive actions strictly require separate elevated allowlist.
     const securityPermissions = isPlatformAdmin
-      ? resolveSecurityPermissions({ isElevatedAdmin: true, email, claimPermissions: undefined, envSecurityAdminEmails: env.securityAdminEmails })
+      ? resolveSecurityPermissions({ isElevatedAdmin, isPlatformAdmin, email, claimPermissions: undefined, envSecurityAdminEmails: env.securityAdminEmails })
       : [];
-    const suspendedUser = await store.getOne<Record<string, unknown>>("account_security_states", { org_id: org.id, user_id: identity.userId });
-    if (suspendedUser && suspendedUser.status === "suspended") {
+    const globalSuspension = await store.getOne<Record<string, unknown>>("account_security_states", { user_id: identity.userId, status: "suspended" });
+    const orgSuspension = await store.getOne<Record<string, unknown>>("account_security_states", { org_id: org.id, user_id: identity.userId, status: "suspended" });
+    if (globalSuspension || orgSuspension) {
       throw new AppError("ACCOUNT_SUSPENDED", "This account is suspended pending administrator review.", 403);
     }
     updateRequestContext({ orgId: org.id, userId: identity.userId });

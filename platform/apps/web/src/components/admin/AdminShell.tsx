@@ -45,6 +45,8 @@ const navGroups = [
       { href: "/admin/models", label: "AI Models", icon: Cpu },
       { href: "/admin/orgs", label: "Organizations", icon: Users },
       { href: "/admin/billing", label: "Billing", icon: ReceiptIndianRupee },
+      { href: "/admin/invoices", label: "Invoices", icon: ReceiptIndianRupee },
+      { href: "/admin/settings/billing", label: "Company billing", icon: Settings2 },
       { href: "/admin/analytics", label: "Analytics", icon: Activity },
       { href: "/admin/audit", label: "Audit logs", icon: Activity },
       { href: "/admin/support", label: "Support", icon: MessageSquare },

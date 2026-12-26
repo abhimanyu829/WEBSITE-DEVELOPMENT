@@ -12,7 +12,8 @@ function isDemoFallbackAllowed(): boolean {
   const flag = readEnv("ALLOW_DEMO_MODE")?.toLowerCase();
   if (flag === "true" || flag === "1") return true;
   if (flag === "false" || flag === "0") return false;
-  return readEnv("NODE_ENV") !== "production";
+  const nodeEnv = readEnv("NODE_ENV")?.toLowerCase();
+  return nodeEnv === "development" || nodeEnv === "test";
 }
 
 function isMissingSchemaError(message: string): boolean {

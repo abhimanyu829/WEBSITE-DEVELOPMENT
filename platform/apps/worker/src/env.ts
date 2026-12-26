@@ -30,6 +30,8 @@ export const JOB_NAMES = [
   "load-balancer-rebalance",
   "custom-provider-health",
   "admin-access-attempts-cleanup",
+  "invoice-retry",
+  "invoice-reconcile",
 ] as const;
 export type WorkerJobName = (typeof JOB_NAMES)[number];
 
@@ -46,7 +48,7 @@ const workerEnvSchema = z
     WORKER_CUSTOM_PROVIDER_HEALTH_INTERVAL_MS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(5_000).default(60_000)),
     WORKER_RUN_ONCE: boolFromEnv,
     WORKER_RUN_ON_STARTUP: boolFromEnv,
-    WORKER_JOBS: z.preprocess(emptyToUndefined, z.string().default("reconcile-billing,reconcile-identity,retry-dlq-webhooks,sandbox-orphan-cleanup,security-alerts,preview-cleanup,termination-verify,sandbox-adapter-health,server-health-poll,tunnel-health-check,subdomain-tunnel-sync,load-balancer-rebalance,custom-provider-health,admin-access-attempts-cleanup")),
+    WORKER_JOBS: z.preprocess(emptyToUndefined, z.string().default("reconcile-billing,reconcile-identity,retry-dlq-webhooks,sandbox-orphan-cleanup,security-alerts,preview-cleanup,termination-verify,sandbox-adapter-health,server-health-poll,tunnel-health-check,subdomain-tunnel-sync,load-balancer-rebalance,custom-provider-health,admin-access-attempts-cleanup,invoice-retry,invoice-reconcile")),
     WORKER_QUEUE_NAME: z.preprocess(emptyToUndefined, z.string().default("getlayers-jobs")),
     WORKER_CONCURRENCY: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(20).default(2)),
     LOG_LEVEL: z.preprocess(emptyToUndefined, z.enum(["debug", "info", "warn", "error"]).default("info")),
@@ -89,7 +91,7 @@ const workerEnvSchema = z
       customProviderHealthIntervalMs: value.WORKER_CUSTOM_PROVIDER_HEALTH_INTERVAL_MS,
       runOnce: value.WORKER_RUN_ONCE ?? false,
       runOnStartup: value.WORKER_RUN_ON_STARTUP ?? false,
-      jobs: jobs.length > 0 ? jobs : (["reconcile-billing", "reconcile-identity", "retry-dlq-webhooks", "sandbox-orphan-cleanup", "security-alerts", "preview-cleanup", "termination-verify", "sandbox-adapter-health", "server-health-poll", "tunnel-health-check", "subdomain-tunnel-sync", "load-balancer-rebalance", "custom-provider-health", "admin-access-attempts-cleanup"] as WorkerJobName[]),
+      jobs: jobs.length > 0 ? jobs : (["reconcile-billing", "reconcile-identity", "retry-dlq-webhooks", "sandbox-orphan-cleanup", "security-alerts", "preview-cleanup", "termination-verify", "sandbox-adapter-health", "server-health-poll", "tunnel-health-check", "subdomain-tunnel-sync", "load-balancer-rebalance", "custom-provider-health", "admin-access-attempts-cleanup", "invoice-retry", "invoice-reconcile"] as WorkerJobName[]),
       ignoredJobs,
       queueName: value.WORKER_QUEUE_NAME,
       concurrency: value.WORKER_CONCURRENCY,

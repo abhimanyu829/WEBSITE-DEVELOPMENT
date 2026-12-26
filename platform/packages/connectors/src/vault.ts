@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { readEnv } from "@getlayers/shared/env";
+import { rawEnv, readEnv } from "@getlayers/shared/env";
 import { AppError } from "@getlayers/shared";
 
 export interface EncryptedCredential {
@@ -18,12 +18,25 @@ export interface EncryptedCredential {
 export class ConnectorVault {
   private readonly key: Buffer;
   private readonly keyId: string;
+  private readonly keyRing: Map<string, Buffer>;
 
-  constructor(keySource?: string, keyId?: string) {
+  constructor(keySource?: string, keyId?: string, extraKeys?: Record<string, string>) {
     const raw = keySource ?? readEnv("CONNECTOR_VAULT_KEY");
     if (!raw) throw new AppError("CONNECTOR_NOT_CONFIGURED", "Credential vault key is not configured. Set CONNECTOR_VAULT_KEY.", 503);
     this.key = ConnectorVault.parseKey(raw);
     this.keyId = keyId ?? readEnv("CONNECTOR_VAULT_KEY_ID") ?? "v1";
+    this.keyRing = new Map([[this.keyId, this.key]]);
+    for (const [id, secret] of Object.entries(extraKeys ?? {})) {
+      if (secret) this.keyRing.set(id, ConnectorVault.parseKey(secret));
+    }
+    if (!keySource) {
+      for (const [envKey, versionKey] of Object.entries(rawEnv())) {
+        const match = envKey.match(/^CONNECTOR_VAULT_KEY_V(\d+)$/);
+        if (match && versionKey && !this.keyRing.has(`v${match[1]}`)) {
+          this.keyRing.set(`v${match[1]}`, ConnectorVault.parseKey(versionKey));
+        }
+      }
+    }
   }
 
   static parseKey(raw: string): Buffer {
@@ -60,11 +73,12 @@ export class ConnectorVault {
   }
 
   decrypt(record: EncryptedCredential, aad?: string): string {
-    if (record.keyId !== this.keyId) {
+    const decryptionKey = this.keyRing.get(record.keyId);
+    if (!decryptionKey) {
       throw new AppError("CONNECTOR_AUTH_REQUIRED", `Credential was encrypted with key ${record.keyId}; rotate or reconnect with the current vault key.`, 401);
     }
     try {
-      const decipher = createDecipheriv("aes-256-gcm", this.key, Buffer.from(record.iv, "base64"));
+      const decipher = createDecipheriv("aes-256-gcm", decryptionKey, Buffer.from(record.iv, "base64"));
       if (aad) decipher.setAAD(Buffer.from(aad, "utf8"));
       decipher.setAuthTag(Buffer.from(record.authTag, "base64"));
       return Buffer.concat([decipher.update(Buffer.from(record.ciphertext, "base64")), decipher.final()]).toString("utf8");

@@ -24,16 +24,40 @@ export const ALL_SECURITY_PERMISSIONS = [
   "domains.subdomain.manage",
   "domains.cloudflare.tunnel.manage",
   "model.provider.manage",
+  "billing.company.manage",
+  "invoices.manage",
+  "invoices.void",
+  "invoices.refund",
+  "invoices.export",
 ] as const;
 
 export type SecurityPermission = (typeof ALL_SECURITY_PERMISSIONS)[number];
 
-export function resolveSecurityPermissions(input: { isElevatedAdmin: boolean; email: string; claimPermissions?: unknown; envSecurityAdminEmails?: string[] }): SecurityPermission[] {
+/**
+ * Non-destructive admin-panel permissions granted to allowlisted platform admins
+ * before separate elevated/destructive verification. Destructive operations
+ * (terminating sessions, suspending accounts, isolating workspaces, refunds,
+ * voiding invoices, source inspection, rollbacks) strictly require elevation.
+ */
+export const NON_ELEVATED_ADMIN_PERMISSIONS: readonly SecurityPermission[] = [
+  "security.session.inspect",
+  "project.change.inspect",
+  "infrastructure.inspect",
+  "security.audit.read",
+  "model.provider.manage",
+  "agent.model.manage",
+];
+
+export function resolveSecurityPermissions(input: { isElevatedAdmin: boolean; isPlatformAdmin?: boolean; email: string; claimPermissions?: unknown; envSecurityAdminEmails?: string[] }): SecurityPermission[] {
   if (input.isElevatedAdmin) return [...ALL_SECURITY_PERMISSIONS];
   const email = input.email.toLowerCase();
-  if ((input.envSecurityAdminEmails ?? []).map((e) => e.toLowerCase()).includes(email)) return [...ALL_SECURITY_PERMISSIONS];
+  const base = input.isPlatformAdmin ? [...NON_ELEVATED_ADMIN_PERMISSIONS] : [];
+  if ((input.envSecurityAdminEmails ?? []).map((e) => e.toLowerCase()).includes(email)) {
+    // Never grant invoice void/refund solely via SECURITY_ADMIN_EMAILS without elevated admin.
+    return ALL_SECURITY_PERMISSIONS.filter((permission) => permission !== "invoices.void" && permission !== "invoices.refund");
+  }
   const claimed = Array.isArray(input.claimPermissions) ? input.claimPermissions.map(String) : [];
-  return ALL_SECURITY_PERMISSIONS.filter((permission) => claimed.includes(permission));
+  return ALL_SECURITY_PERMISSIONS.filter((permission) => base.includes(permission) || claimed.includes(permission));
 }
 
 export function hasSecurityPermission(auth: { isPlatformAdmin: boolean; isElevatedAdmin?: boolean; securityPermissions?: string[] }, permission: SecurityPermission): boolean {

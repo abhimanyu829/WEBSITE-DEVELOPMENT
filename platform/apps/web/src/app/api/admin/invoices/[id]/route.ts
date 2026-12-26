@@ -1,0 +1,20 @@
+import { AppError } from "@getlayers/shared";
+import { requirePlatformAdmin } from "@/lib/auth";
+import { handleApiError, jsonOk } from "@/lib/http";
+import { getInvoiceForAdmin } from "@/features/billing/invoices";
+import { assertBillingPermission } from "@/features/billing/permissions";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(_request: Request, ctx: { params: Promise<{ id: string }> }) {
+  try {
+    const auth = await requirePlatformAdmin();
+    assertBillingPermission(auth, "invoices.manage");
+    const { id } = await ctx.params;
+    const detail = await getInvoiceForAdmin(id);
+    if (!detail) throw new AppError("NOT_FOUND", "Invoice not found.", 404);
+    return jsonOk(detail);
+  } catch (error) {
+    return handleApiError(error);
+  }
+}

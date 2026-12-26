@@ -116,8 +116,8 @@ export async function assertRuntimeAccessAllowed(orgId: string, userId?: string 
   const org = await store.requireOrg(orgId);
   if (org.suspended_at) throw new AppError("WORKSPACE_QUARANTINED", "This workspace is suspended by a platform administrator.", 403);
   if (userId) {
-    const account = await store.getOne<Record<string, unknown>>("account_security_states", { org_id: orgId, user_id: userId });
-    if (account && account.status === "suspended") throw new AppError("ACCOUNT_SUSPENDED", "This account is suspended pending administrator review.", 403);
+    const account = await store.getOne<Record<string, unknown>>("account_security_states", { user_id: userId, status: "suspended" });
+    if (account) throw new AppError("ACCOUNT_SUSPENDED", "This account is suspended pending administrator review.", 403);
   }
   const workspace = await store.getOne<Record<string, unknown>>("workspace_security_states", { org_id: orgId });
   if (workspace && workspace.status === "quarantined") throw new AppError("WORKSPACE_QUARANTINED", "This workspace is quarantined by a platform administrator.", 403);

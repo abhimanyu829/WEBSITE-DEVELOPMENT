@@ -132,6 +132,7 @@ export function createEmergencyPort(options: { preserveSnapshot?: boolean } = {}
       const rows = await store.list<Record<string, unknown>>("agent_workspaces", { org_id: input.orgId }, { limit: 500 });
       const ids = new Set(await sessionIdsFor(input.orgId, input.userId, input.editorSessionId));
       const destroyedWorkspaceIds: string[] = [];
+      const failures: string[] = [];
       for (const workspace of rows) {
         const match = input.editorSessionId ? String(workspace.session_id) === input.editorSessionId : input.userId ? ids.has(String(workspace.session_id)) : true;
         if (!match) continue;
@@ -154,13 +155,17 @@ export function createEmergencyPort(options: { preserveSnapshot?: boolean } = {}
         if (workspace.sandbox_handle_id) {
           try {
             await getSandboxProvider().destroy(String(workspace.sandbox_handle_id));
-          } catch {
-            // Destroy failure is recorded; verification job escalates incomplete termination.
+          } catch (error) {
+            failures.push(`${String(workspace.sandbox_handle_id)}: ${error instanceof Error ? error.message.slice(0, 120) : "provider error"}`);
+            continue;
           }
         }
         await store.updateRows("agent_workspaces", { id: workspace.id }, { status: "DESTROYED", destroyed_at: nowIso() });
         await store.insertRow("workspace_resource_events", { org_id: input.orgId, workspace_id: workspace.id, event_type: "workspace.emergency_destroyed", detail: { reason: input.reason } });
         destroyedWorkspaceIds.push(String(workspace.id));
+      }
+      if (failures.length > 0) {
+        throw new Error(`Failed to destroy ${failures.length} sandbox(es): ${failures.join("; ").slice(0, 300)}`);
       }
       return { destroyedWorkspaceIds };
     },
@@ -206,22 +211,22 @@ export function createEmergencyPort(options: { preserveSnapshot?: boolean } = {}
       try {
         const response = await fetch(`https://api.clerk.com/v1/sessions?user_id=${encodeURIComponent(input.userId)}&limit=100`, {
           headers: { Authorization: `Bearer ${env.clerkSecretKey}` },
-          signal: AbortSignal.timeout(10_000),
+          signal: AbortSignal.timeout(3_500),
         });
         if (!response.ok) throw new Error(`Clerk session list failed with HTTP ${response.status}`);
         const sessions = (await response.json().catch(() => [])) as Array<{ id?: string }>;
-        let revoked = 0;
-        for (const session of Array.isArray(sessions) ? sessions : []) {
-          if (!session?.id) continue;
-          const revoke = await fetch(`https://api.clerk.com/v1/sessions/${encodeURIComponent(session.id)}/revoke`, {
+        const validSessions = (Array.isArray(sessions) ? sessions : []).filter((s) => Boolean(s?.id));
+        const outcomes = await Promise.all(validSessions.map(async (session) => {
+          const revoke = await fetch(`https://api.clerk.com/v1/sessions/${encodeURIComponent(String(session.id))}/revoke`, {
             method: "POST",
             headers: { Authorization: `Bearer ${env.clerkSecretKey}`, "Content-Type": "application/json" },
             body: "{}",
-            signal: AbortSignal.timeout(10_000),
+            signal: AbortSignal.timeout(3_500),
           });
-          if (revoke.ok) revoked += 1;
-        }
-        return { local: true, external: revoked === sessions.length ? "complete" : "pending", detail: `Revoked ${revoked} Clerk session(s) for the user.` };
+          return revoke.ok;
+        }));
+        const revoked = outcomes.filter(Boolean).length;
+        return { local: true, external: revoked === validSessions.length ? "complete" : "pending", detail: `Revoked ${revoked} Clerk session(s) for the user.` };
       } catch (error) {
         return { local: true, external: "pending", detail: error instanceof Error ? error.message.slice(0, 200) : "Clerk session revocation failed." };
       }
@@ -313,9 +318,13 @@ async function recordRevocation(input: { orgId: string; userId: string | null; e
       const previews = await store.list<Record<string, unknown>>("preview_sessions", { org_id: input.orgId, editor_session_id: sessionId }, { limit: 50 });
       const mcpGrants = await store.list<Record<string, unknown>>("session_mcp_grants", { org_id: input.orgId, editor_session_id: sessionId }, { limit: 100 });
       const connectorGrants = await store.list<Record<string, unknown>>("session_connector_grants", { org_id: input.orgId, editor_session_id: sessionId }, { limit: 100 });
+      const agentStatus = input.result.propagation.find((entry) => entry.subsystem === "agent_runtime")?.status;
+      const graphOk = input.result.graphTermination
+        ? (input.result.graphTermination.event === "graph_thread_terminated" || input.result.graphTermination.event === "not_applicable") && input.result.graphTermination.withinSla
+        : agentStatus !== "failed";
       const verified = verifyTerminationState({
         tokensRevoked: input.result.propagation.find((entry) => entry.subsystem === "external_identity")?.status !== "failed",
-        graphTerminated: input.result.graphTermination ? input.result.graphTermination.event === "graph_thread_terminated" && input.result.graphTermination.withinSla : true,
+        graphTerminated: graphOk,
         sessionStatus: String(session?.status ?? "FAILED"),
         agentRunStatuses: runs.map((row) => String(row.state ?? row.execution_status ?? "")),
         terminalRequestStatuses: terminal.map((row) => String(row.status)),

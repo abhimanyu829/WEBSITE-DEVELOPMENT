@@ -89,6 +89,13 @@ export function PricingTable({ currentPlan = "free", compact = false }: { curren
         return;
       }
       if (!response.ok) {
+        const errorCode = typeof json?.error?.code === "string" ? json.error.code : "";
+        const redirectTo = typeof json?.error?.details?.redirectTo === "string" ? json.error.details.redirectTo : null;
+        if (redirectTo || errorCode.startsWith("BILLING_")) {
+          setBusy(null);
+          router.push(`${redirectTo ?? "/dashboard/billing-profile"}${(redirectTo ?? "/dashboard/billing-profile").includes("?") ? "&" : "?"}reason=payment`);
+          return;
+        }
         setError(json?.error?.message ?? "Could not start checkout.");
         setBusy(null);
         return;

@@ -34,6 +34,11 @@ export function CreditPackages({ packages }: { packages: Array<Record<string, un
     setNotice(null);
     const result = await apiRequest<CheckoutSession>("/api/credits/checkout", { method: "POST", body: { packageId } });
     if (!result.ok || !result.data) {
+      if (result.code && result.code.startsWith("BILLING_")) {
+        setBusy(null);
+        router.push("/dashboard/billing-profile?reason=payment");
+        return;
+      }
       setError(result.error ?? "Could not start checkout.");
       setBusy(null);
       return;

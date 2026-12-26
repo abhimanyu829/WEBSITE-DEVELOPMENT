@@ -859,7 +859,7 @@ export abstract class BaseStore extends BasePrimitives {
       const before = originals.get(path) ?? null;
       if (next === null) {
         if (!before) continue;
-        await this.deleteRows("project_files", { id: before.id });
+        // Record the deletion snapshot before removing project_files (FK is ON DELETE SET NULL).
         await this.insert<ProjectFileVersionRow>("project_file_versions", {
           project_id: input.projectId,
           project_file_id: before.id,
@@ -870,6 +870,7 @@ export abstract class BaseStore extends BasePrimitives {
           prompt_message_id: input.promptMessageId,
           created_by: input.userId,
         } as AnyRow);
+        await this.deleteRows("project_files", { id: before.id });
         changed.push({ path, before: before.content, after: null, op: "delete_file", summary: summaries.get(path) ?? "Deleted" });
         continue;
       }
@@ -1386,8 +1387,8 @@ export abstract class BaseStore extends BasePrimitives {
     if (key.user_id) {
       const membership = await this.getOne<OrganizationMemberRow>("organization_members", { org_id: key.org_id, user_id: key.user_id });
       if (!membership) return null;
-      const securityState = await this.getOne<Record<string, unknown>>("account_security_states", { org_id: key.org_id, user_id: key.user_id });
-      if (securityState && securityState.status === "suspended") return null;
+      const securityState = await this.getOne<Record<string, unknown>>("account_security_states", { user_id: key.user_id, status: "suspended" });
+      if (securityState) return null;
     }
     const org = await this.getOrg(key.org_id);
     if (!org || org.suspended_at) return null;
@@ -1739,7 +1740,7 @@ export abstract class BaseStore extends BasePrimitives {
         return { handled: true };
       }
       const roleRaw = str(data.role) ?? "org:member";
-      const role = roleRaw === "org:admin" ? "admin" : "member";
+      const role = roleRaw === "org:owner" || roleRaw === "owner" ? "owner" : roleRaw === "org:admin" || roleRaw === "admin" ? "admin" : "member";
       const existing = await this.getOne<OrganizationMemberRow>("organization_members", { org_id: org.id, user_id: profile.id });
       if (existing) {
         await this.update<OrganizationMemberRow>("organization_members", { org_id: org.id, user_id: profile.id }, { role } as AnyRow);
@@ -1953,7 +1954,9 @@ export abstract class BaseStore extends BasePrimitives {
     const deleted: Record<string, number> = {};
     for (const projectId of projectIds) {
       deleted.chat_messages = (deleted.chat_messages ?? 0) + (await this.deleteRows("chat_messages", { project_id: projectId }));
-      deleted.project_file_versions = (deleted.project_file_versions ?? 0) + (await this.deleteRows("project_file_versions", { project_id: projectId }));
+      if (this.backend === "local") {
+        deleted.project_file_versions = (deleted.project_file_versions ?? 0) + (await this.deleteRows("project_file_versions", { project_id: projectId }));
+      }
       deleted.project_files = (deleted.project_files ?? 0) + (await this.deleteRows("project_files", { project_id: projectId }));
       deleted.project_activity_log = (deleted.project_activity_log ?? 0) + (await this.deleteRows("project_activity_log", { project_id: projectId }));
     }
@@ -1981,7 +1984,7 @@ export abstract class BaseStore extends BasePrimitives {
       "subscriptions",
       "usage_events",
       "organization_members",
-      "audit_logs",
+      ...(this.backend === "local" ? ["audit_logs"] : []),
     ];
     for (const table of orgTables) {
       deleted[table] = (deleted[table] ?? 0) + (await this.deleteRows(table, { org_id: orgId }));

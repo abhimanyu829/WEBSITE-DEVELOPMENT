@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { requireAuthContext } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { verifyCreditPackagePayment } from "@/lib/services/billing";
 
 export const dynamic = "force-dynamic";
@@ -15,6 +16,7 @@ const schema = z.object({
 export async function POST(request: Request) {
   try {
     const auth = await requireAuthContext();
+    await enforceRateLimit(`credits-verify:${auth.orgId}:${auth.userId}`, 20, 60_000, "Too many credit verification attempts. Wait a moment and try again.");
     const input = await readJson(request, schema);
     const result = await verifyCreditPackagePayment({
       auth,

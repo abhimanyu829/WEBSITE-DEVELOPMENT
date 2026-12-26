@@ -22,9 +22,12 @@ const mcpEnvSchema = z
     VERCEL_GIT_COMMIT_SHA: optStr,
   })
   .superRefine((value, ctx) => {
-    const demo = value.ALLOW_DEMO_MODE === undefined ? value.NODE_ENV !== "production" : value.ALLOW_DEMO_MODE !== "false";
+    const demo = value.NODE_ENV !== "production" && (value.ALLOW_DEMO_MODE === undefined ? true : value.ALLOW_DEMO_MODE === "true");
     if (!demo && !value.MCP_INTERNAL_SECRET) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["MCP_INTERNAL_SECRET"], message: "required outside demo mode (shared secret with apps/web)" });
+    }
+    if (!demo && !value.GETLAYERS_API_URL.startsWith("https://")) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["GETLAYERS_API_URL"], message: "must use https:// outside demo mode" });
     }
   })
   .transform((value) => ({

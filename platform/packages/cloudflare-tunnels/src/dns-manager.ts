@@ -38,8 +38,31 @@ interface CloudflareApiDnsRecord {
  * Thin wrapper over Cloudflare DNS API v4 (Phase 22 Cloudflare integration).
  * Fails closed when the API token or zone id is missing; never logs the token.
  */
+const CF_ZONE_RE = /^[a-f0-9]{32}$/i;
+const CF_ID_RE = /^[a-z0-9][a-z0-9_-]{0,127}$/i;
+
+function assertValidApiBase(raw: string): string {
+  const cleaned = raw.replace(/\/+$/, "");
+  let parsed: URL;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    throw new AppError("VALIDATION_ERROR", "Cloudflare API base URL is invalid.", 400);
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new AppError("VALIDATION_ERROR", "Cloudflare API base URL must use https without credentials, query, or fragment.", 400);
+  }
+  if (parsed.origin !== "https://api.cloudflare.com") {
+    throw new AppError("EGRESS_DENIED", "Cloudflare API base URL must target https://api.cloudflare.com.", 403, { code: "INVALID_API_BASE" });
+  }
+  if (parsed.pathname !== "/client/v4" && !parsed.pathname.startsWith("/client/v4/")) {
+    throw new AppError("EGRESS_DENIED", "Cloudflare API base path must start with /client/v4.", 403, { code: "INVALID_API_BASE" });
+  }
+  return cleaned;
+}
+
 export function createCloudflareDnsManager(options: CloudflareDnsOptions): CloudflareDnsManager {
-  const apiBase = (options.apiBase ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/, "");
+  const apiBase = assertValidApiBase(options.apiBase ?? "https://api.cloudflare.com/client/v4");
   const fetchImpl: FetchLike = options.fetchImpl ?? ((input, init) => fetch(input as string, init));
   const zoneId = options.zoneId ?? null;
 
@@ -52,7 +75,7 @@ export function createCloudflareDnsManager(options: CloudflareDnsOptions): Cloud
     if (!zone) {
       throw new AppError("PROVIDER_NOT_CONFIGURED", "CLOUDFLARE_ZONE_ID_ABHIBHIDEVELOPER_TECH is not configured.", 503, { code: "PROVIDER_NOT_CONFIGURED" });
     }
-    if (!/^[a-f0-9]{32}$/i.test(zone)) {
+    if (!CF_ZONE_RE.test(zone)) {
       throw new AppError("VALIDATION_ERROR", "Cloudflare zone ID is invalid.", 400, { code: "INVALID_ZONE_ID" });
     }
     return { token: token.trim(), zone };
@@ -62,6 +85,7 @@ export function createCloudflareDnsManager(options: CloudflareDnsOptions): Cloud
     const { token, zone } = requireConfig(requestedZoneId);
     const response = await fetchImpl(`${apiBase}/zones/${encodeURIComponent(zone)}${path}`, {
       ...init,
+      redirect: "error",
       headers: {
         "content-type": "application/json",
         authorization: `Bearer ${token}`,
@@ -97,7 +121,8 @@ export function createCloudflareDnsManager(options: CloudflareDnsOptions): Cloud
       }
       const existing = await this.findRecord({ hostname: payload.name, ...(input.zoneId ? { zoneId: input.zoneId } : {}) });
       if (existing) {
-        const records = await api<CloudflareApiDnsRecord>(`/dns_records/${existing.recordId}`, { method: "PUT", body: JSON.stringify(payload) }, input.zoneId);
+        if (!CF_ID_RE.test(existing.recordId)) throw new AppError("VALIDATION_ERROR", "Existing Cloudflare DNS record ID is invalid.", 400);
+        const records = await api<CloudflareApiDnsRecord>(`/dns_records/${encodeURIComponent(existing.recordId)}`, { method: "PUT", body: JSON.stringify(payload) }, input.zoneId);
         return { recordId: records[0]?.id ?? existing.recordId, hostname: payload.name, cnameTarget: payload.content, status: "updated", raw: records[0] as Record<string, unknown> };
       }
       const records = await api<CloudflareApiDnsRecord>("/dns_records", { method: "POST", body: JSON.stringify(payload) }, input.zoneId);
@@ -105,6 +130,7 @@ export function createCloudflareDnsManager(options: CloudflareDnsOptions): Cloud
     },
     async deleteRecord(recordId: string): Promise<void> {
       if (options.dryRun) return;
+      if (!CF_ID_RE.test(recordId)) throw new AppError("VALIDATION_ERROR", "Cloudflare DNS record ID is invalid.", 400);
       await api<CloudflareApiDnsRecord>(`/dns_records/${encodeURIComponent(recordId)}`, { method: "DELETE" });
     },
   };
@@ -115,7 +141,7 @@ export function createCloudflareDnsManager(options: CloudflareDnsOptions): Cloud
  * Pushes hostname -> origin ingress rules; fails closed without API token/account id.
  */
 export function createCloudflareTunnelConfigManager(options: CloudflareDnsOptions): CloudflareTunnelConfigManager {
-  const apiBase = (options.apiBase ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/, "");
+  const apiBase = assertValidApiBase(options.apiBase ?? "https://api.cloudflare.com/client/v4");
   const fetchImpl: FetchLike = options.fetchImpl ?? ((input, init) => fetch(input as string, init));
   const defaultAccountId = options.accountId ?? null;
   return {
@@ -124,17 +150,23 @@ export function createCloudflareTunnelConfigManager(options: CloudflareDnsOption
       if (!token || !token.trim()) {
         throw new AppError("PROVIDER_NOT_CONFIGURED", "CLOUDFLARE_API_TOKEN is not configured for tunnel configuration.", 503, { code: "PROVIDER_NOT_CONFIGURED" });
       }
-      const account = input.accountId ?? defaultAccountId;
-      if (!account || !account.trim()) {
+      const account = (input.accountId ?? defaultAccountId ?? "").trim();
+      if (!account) {
         throw new AppError("PROVIDER_NOT_CONFIGURED", "CLOUDFLARE_ACCOUNT_ID is not configured for tunnel configuration.", 503, { code: "PROVIDER_NOT_CONFIGURED" });
       }
-      if (!input.tunnelId) throw new AppError("VALIDATION_ERROR", "tunnelId is required.", 400);
+      if (!CF_ID_RE.test(account)) {
+        throw new AppError("VALIDATION_ERROR", "Cloudflare account ID is invalid.", 400);
+      }
+      if (!input.tunnelId || !CF_ID_RE.test(input.tunnelId)) {
+        throw new AppError("VALIDATION_ERROR", "tunnelId is invalid.", 400);
+      }
       const ingress = [
         ...input.routes.map((route) => ({ hostname: route.hostname.toLowerCase(), service: route.originService })),
         { service: input.fallbackService ?? "http_status:404" },
       ];
-      const response = await fetchImpl(`${apiBase}/accounts/${encodeURIComponent(account.trim())}/cfd_tunnel/${encodeURIComponent(input.tunnelId)}/configurations`, {
+      const response = await fetchImpl(`${apiBase}/accounts/${encodeURIComponent(account)}/cfd_tunnel/${encodeURIComponent(input.tunnelId)}/configurations`, {
         method: "PUT",
+        redirect: "error",
         headers: { "content-type": "application/json", authorization: `Bearer ${token.trim()}` },
         body: JSON.stringify({ config: { ingress } }),
         signal: AbortSignal.timeout(15_000),

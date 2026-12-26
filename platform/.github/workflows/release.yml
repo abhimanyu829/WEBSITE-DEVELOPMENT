@@ -5,7 +5,7 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   migrate:
@@ -33,14 +33,14 @@ jobs:
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           STAGING_PROJECT_REF: ${{ secrets.STAGING_SUPABASE_PROJECT_REF }}
-          STAGING_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
         run: |
           if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
             echo "::notice::SUPABASE_ACCESS_TOKEN is not configured; migration dry-run skipped."
             exit 0
           fi
-          supabase link --project-ref "$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD"
-          supabase db push --include-all --dry-run --password "$STAGING_DB_PASSWORD"
+          supabase link --project-ref "$STAGING_PROJECT_REF"
+          supabase db push --include-all --dry-run
       - name: Apply migrations to production
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
@@ -51,8 +51,8 @@ jobs:
             echo "::notice::SUPABASE_ACCESS_TOKEN is not configured; production migration skipped."
             exit 0
           fi
-          supabase link --project-ref "$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
-          supabase db push --include-all --password "$SUPABASE_DB_PASSWORD"
+          supabase link --project-ref "$SUPABASE_PROJECT_REF"
+          supabase db push --include-all
 
   deploy-web:
     name: Deploy production web + Sentry release
@@ -78,14 +78,14 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: |
-          pnpm dlx vercel@69.10.0 pull --yes --environment=production --token="$VERCEL_TOKEN"
-          pnpm dlx vercel@69.10.0 build --token="$VERCEL_TOKEN"
+          pnpm dlx vercel@69.10.0 pull --yes --environment=production
+          pnpm dlx vercel@69.10.0 build
       - name: Deploy prebuilt production
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-        run: pnpm dlx vercel@69.10.0 deploy --prebuilt --prod --token="$VERCEL_TOKEN"
+        run: pnpm dlx vercel@69.10.0 deploy --prebuilt --prod
       - name: Create Sentry release and upload source maps
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
@@ -96,9 +96,9 @@ jobs:
             echo "::notice::SENTRY_AUTH_TOKEN is not configured; Sentry release skipped."
             exit 0
           fi
-          pnpm dlx @sentry/cli@4.9.0 releases new "$GITHUB_SHA" --org "$SENTRY_ORG" --project "$SENTRY_PROJECT" --auth-token "$SENTRY_AUTH_TOKEN"
-          pnpm dlx @sentry/cli@4.9.0 releases files "$GITHUB_SHA" upload-sourcemaps apps/web/.next --org "$SENTRY_ORG" --project "$SENTRY_PROJECT" --auth-token "$SENTRY_AUTH_TOKEN"
-          pnpm dlx @sentry/cli@4.9.0 releases finalize "$GITHUB_SHA" --org "$SENTRY_ORG" --project "$SENTRY_PROJECT" --auth-token "$SENTRY_AUTH_TOKEN"
+          pnpm dlx @sentry/cli@4.9.0 releases new "$GITHUB_SHA" --org "$SENTRY_ORG" --project "$SENTRY_PROJECT"
+          pnpm dlx @sentry/cli@4.9.0 releases files "$GITHUB_SHA" upload-sourcemaps apps/web/.next --org "$SENTRY_ORG" --project "$SENTRY_PROJECT"
+          pnpm dlx @sentry/cli@4.9.0 releases finalize "$GITHUB_SHA" --org "$SENTRY_ORG" --project "$SENTRY_PROJECT"
       - name: Verify production readiness
         env:
           PROD_WEB_URL: ${{ secrets.PROD_WEB_URL }}
@@ -154,7 +154,7 @@ jobs:
             echo "::notice::SENTRY_AUTH_TOKEN is not configured; Sentry MCP release skipped."
             exit 0
           fi
-          pnpm dlx @sentry/cli@4.9.0 releases new "$GITHUB_SHA" --org "$SENTRY_ORG" --project "$SENTRY_PROJECT_MCP" --auth-token "$SENTRY_AUTH_TOKEN"
+          pnpm dlx @sentry/cli@4.9.0 releases new "$GITHUB_SHA" --org "$SENTRY_ORG" --project "$SENTRY_PROJECT_MCP"
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

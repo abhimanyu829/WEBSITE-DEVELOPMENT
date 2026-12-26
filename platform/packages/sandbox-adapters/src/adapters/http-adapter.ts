@@ -43,6 +43,18 @@ function safeFetchError(error: unknown): { message: string; code: string } {
   return { message: maybe?.message ? String(maybe.message).slice(0, 200) : "Provider request failed.", code: maybe?.code ? String(maybe.code) : "PROVIDER_ERROR" };
 }
 
+const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+
+function isPrivateOrMetadataHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  if (!host) return true;
+  if (host === "metadata.google.internal" || host === "metadata.google" || host === "metadata.azure.com" || host === "169.254.169.254" || host === "100.100.100.200") return true;
+  if (host === "0.0.0.0" || host === "::" || host === "::1" || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return true;
+  if (/^(?:0\.|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(host)) return true;
+  if (host.includes(":") && (/^(?:fc|fd|fe[89ab]|ff|::ffff:|::\d|::[0-9a-f]{1,4}:|64:ff9b|2001:db8|2001:0?:|2002:|100::)/i.test(host) || !/^[23][0-9a-f]{3}:/i.test(host))) return true;
+  return false;
+}
+
 function validateAdapterBaseUrl(spec: HttpAdapterSpec, rawUrl: string): string {
   let parsed: URL;
   try {
@@ -57,14 +69,36 @@ function validateAdapterBaseUrl(spec: HttpAdapterSpec, rawUrl: string): string {
     if (parsed.protocol !== "https:") {
       throw new AppError("VALIDATION_ERROR", `${spec.key} apiBase URL must use https.`, 400);
     }
-    const allowedOrigin = spec.defaultBaseUrl ? new URL(spec.defaultBaseUrl).origin : null;
-    if (allowedOrigin && parsed.origin !== allowedOrigin) {
-      throw new AppError("EGRESS_DENIED", `${spec.key} apiBase origin is not allowlisted.`, 403);
+    if (parsed.search || parsed.hash) {
+      throw new AppError("VALIDATION_ERROR", `${spec.key} apiBase URL must not include query or fragment.`, 400);
     }
-  } else if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    throw new AppError("VALIDATION_ERROR", `${spec.key} apiBase URL must use http or https.`, 400);
+    if (spec.defaultBaseUrl) {
+      const allowed = new URL(spec.defaultBaseUrl);
+      const allowedPrefix = allowed.pathname.replace(/\/+$/, "");
+      if (parsed.origin !== allowed.origin || (allowedPrefix && parsed.pathname !== allowedPrefix && !parsed.pathname.startsWith(`${allowedPrefix}/`))) {
+        throw new AppError("EGRESS_DENIED", `${spec.key} apiBase origin/path is not allowlisted.`, 403);
+      }
+    }
+  } else {
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      throw new AppError("VALIDATION_ERROR", `${spec.key} apiBase URL must use http or https.`, 400);
+    }
+    if (parsed.search || parsed.hash) {
+      throw new AppError("VALIDATION_ERROR", `${spec.key} apiBase URL must not include query or fragment.`, 400);
+    }
+    if (isPrivateOrMetadataHost(parsed.hostname)) {
+      throw new AppError("EGRESS_DENIED", `${spec.key} apiBase URL cannot target private, loopback, or metadata hosts.`, 403);
+    }
   }
   return parsed.toString().replace(/\/+$/, "");
+}
+
+function assertSafeSandboxId(sandboxId: string): string {
+  const clean = String(sandboxId ?? "").trim();
+  if (!clean || clean === "." || clean === ".." || /[\\/]/.test(clean) || clean.length > 200) {
+    throw new AppError("VALIDATION_ERROR", "sandboxId is invalid.", 400);
+  }
+  return encodeURIComponent(clean);
 }
 
 async function requestJson<T>(
@@ -87,7 +121,30 @@ async function requestJson<T>(
     const safe = safeFetchError(error);
     throw new AppError("PROVIDER_ERROR", `${spec.key} request failed: ${safe.message}`, 502, { adapterKey: spec.key, errorCode: safe.code });
   }
-  const text = await response.text().catch(() => "");
+  let text = "";
+  if (response.body) {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          total += value.byteLength;
+          if (total > MAX_RESPONSE_BYTES) {
+            await reader.cancel().catch(() => undefined);
+            throw new AppError("PROVIDER_ERROR", `${spec.key} response exceeded maximum allowed size.`, 502, { adapterKey: spec.key });
+          }
+          chunks.push(value);
+        }
+      }
+      text = Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8");
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      text = "";
+    }
+  }
   let parsed: unknown = null;
   if (text) {
     try {
@@ -149,17 +206,16 @@ export function createHttpSandboxAdapter(spec: HttpAdapterSpec, deps: SandboxAda
     },
     async destroy(sandboxId: string): Promise<void> {
       requireAll(spec, deps);
-      if (!sandboxId) throw new AppError("VALIDATION_ERROR", "sandboxId is required.", 400);
-      await requestJson<Record<string, unknown>>(deps, `${base()}${spec.destroyPath(encodeURIComponent(sandboxId))}`, { method: "DELETE" }, spec);
+      await requestJson<Record<string, unknown>>(deps, `${base()}${spec.destroyPath(assertSafeSandboxId(sandboxId))}`, { method: "DELETE" }, spec);
     },
     async syncFiles(sandboxId: string, files: SandboxProjectFile[]): Promise<void> {
       requireAll(spec, deps);
-      await requestJson<Record<string, unknown>>(deps, `${base()}${spec.filesPath(encodeURIComponent(sandboxId))}`, { method: "PUT", body: JSON.stringify({ files }) }, spec);
+      await requestJson<Record<string, unknown>>(deps, `${base()}${spec.filesPath(assertSafeSandboxId(sandboxId))}`, { method: "PUT", body: JSON.stringify({ files }) }, spec);
     },
     async runCommand(sandboxId: string, cmd: SandboxCommand): Promise<CommandResult> {
       requireAll(spec, deps);
       const started = Date.now();
-      const res = await requestJson<Record<string, unknown>>(deps, `${base()}${spec.commandPath(encodeURIComponent(sandboxId))}`, { method: "POST", body: JSON.stringify(cmd) }, spec);
+      const res = await requestJson<Record<string, unknown>>(deps, `${base()}${spec.commandPath(assertSafeSandboxId(sandboxId))}`, { method: "POST", body: JSON.stringify(cmd) }, spec);
       return {
         exitCode: asNumber(res.exitCode ?? res.exit_code ?? (res.ok === false ? 1 : 0), 0),
         stdout: String(res.stdout ?? ""),
@@ -169,14 +225,29 @@ export function createHttpSandboxAdapter(spec: HttpAdapterSpec, deps: SandboxAda
     },
     async getPreviewUrl(sandboxId: string, port: number): Promise<string> {
       requireAll(spec, deps);
-      const res = await requestJson<Record<string, unknown>>(deps, `${base()}${spec.previewPath(encodeURIComponent(sandboxId), port)}`, { method: "GET" }, spec);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new AppError("VALIDATION_ERROR", "Preview port must be between 1 and 65535.", 400);
+      }
+      const res = await requestJson<Record<string, unknown>>(deps, `${base()}${spec.previewPath(assertSafeSandboxId(sandboxId), port)}`, { method: "GET" }, spec);
       const url = asString(res.url ?? res.previewUrl, "");
       if (!url) throw new AppError("PROVIDER_ERROR", `${spec.key} did not return a preview URL.`, 502, { adapterKey: spec.key });
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        throw new AppError("PROVIDER_ERROR", `${spec.key} returned an invalid preview URL.`, 502, { adapterKey: spec.key });
+      }
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        throw new AppError("PROVIDER_ERROR", `${spec.key} returned a disallowed preview URL scheme.`, 502, { adapterKey: spec.key });
+      }
+      if (parsed.username || parsed.password || isPrivateOrMetadataHost(parsed.hostname)) {
+        throw new AppError("EGRESS_DENIED", `${spec.key} returned a blocked preview URL.`, 403, { adapterKey: spec.key });
+      }
       return url;
     },
     async snapshot(sandboxId: string): Promise<{ snapshotRef: string }> {
       requireAll(spec, deps);
-      const res = await requestJson<Record<string, unknown>>(deps, `${base()}${spec.snapshotPath(encodeURIComponent(sandboxId))}`, { method: "POST", body: JSON.stringify({}) }, spec);
+      const res = await requestJson<Record<string, unknown>>(deps, `${base()}${spec.snapshotPath(assertSafeSandboxId(sandboxId))}`, { method: "POST", body: JSON.stringify({}) }, spec);
       const snapshotRef = asString(res.snapshotRef ?? res.snapshotId ?? res.id, "");
       if (!snapshotRef) throw new AppError("PROVIDER_ERROR", `${spec.key} did not return a snapshot reference.`, 502, { adapterKey: spec.key });
       return { snapshotRef };

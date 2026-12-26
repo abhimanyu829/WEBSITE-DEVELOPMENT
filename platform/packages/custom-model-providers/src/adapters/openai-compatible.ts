@@ -13,6 +13,41 @@ import type {
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_RETRIES = 2;
+const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+
+const CORE_ENV_ALLOWED_HOSTS: Readonly<Record<string, readonly string[]>> = {
+  OPENAI_API_KEY: ["api.openai.com"],
+  ANTHROPIC_API_KEY: ["api.anthropic.com"],
+  GOOGLE_AI_API_KEY: ["generativelanguage.googleapis.com"],
+  OPENROUTER_API_KEY: ["openrouter.ai"],
+  GROQ_API_KEY: ["api.groq.com"],
+  TOGETHER_API_KEY: ["api.together.xyz"],
+  DEEPSEEK_API_KEY: ["api.deepseek.com"],
+  XAI_API_KEY: ["api.x.ai"],
+  FIREWORKS_API_KEY: ["api.fireworks.ai"],
+  PERPLEXITY_API_KEY: ["api.perplexity.ai"],
+  CEREBRAS_API_KEY: ["api.cerebras.ai"],
+};
+
+async function readTextCapped(response: Response, maxBytes: number, providerKey: string): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new ProviderError("PROVIDER_BAD_RESPONSE", providerKey, `${providerKey} response exceeded maximum allowed size.`);
+      }
+      chunks.push(value);
+    }
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8");
+}
 
 const CUSTOM_PROVIDER_ENV_ALLOWLIST = new Set([
   "OPENAI_API_KEY",
@@ -76,9 +111,9 @@ function isPrivateOrReservedHost(hostname: string, allowLoopback = false): boole
     const mapped = embeddedIpv4FromIpv6(host);
     if (mapped && isBlockedIpv4(mapped)) return true;
     if (mapped && mapped[0] === 127 && !allowLoopback) return true;
-    // Block non-global IPv6 ranges (loopback handled via allowLoopback above).
+    // Block non-global IPv6 ranges (including Teredo 2001::/32).
     if (/^(fc|fd|fe80|ff)/i.test(host)) return true;
-    if (/^(2001:db8|2001:10|2001:2|64:ff9b|100::|2002:)/i.test(host)) return true;
+    if (/^(2001:db8|2001:0?:|2001:10|2001:2|64:ff9b|100::|2002:)/i.test(host)) return true;
     if (!/^[23][0-9a-f]{3}:/i.test(host)) return true;
   }
   return false;
@@ -189,6 +224,13 @@ export class OpenAICompatibleAdapter implements CustomProviderAdapter {
     this.apiKeyEnvVar = config.api_key_env_var;
     this.config = config;
     this.baseUrl = validateProviderBaseUrl(config.base_url, config.provider_key);
+    const allowedHosts = CORE_ENV_ALLOWED_HOSTS[this.apiKeyEnvVar];
+    if (allowedHosts) {
+      const host = stripBrackets(new URL(this.baseUrl).hostname.toLowerCase()).replace(/\.+$/, "");
+      if (!allowedHosts.includes(host)) {
+        throw new ProviderError("BASE_URL_BLOCKED", this.providerKey, `Core credential ${this.apiKeyEnvVar} cannot be sent to host "${host}".`);
+      }
+    }
     this.envLookup = deps.envLookup ?? readEnv;
     this.fetchImpl = deps.fetchImpl ?? ((input, init) => fetch(input as string, init));
     this.sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -230,7 +272,10 @@ export class OpenAICompatibleAdapter implements CustomProviderAdapter {
           redirect: "error",
           signal: AbortSignal.timeout(this.timeoutMs),
         });
-        const text = await response.text().catch(() => "");
+        const text = await readTextCapped(response, MAX_RESPONSE_BYTES, this.providerKey).catch((err) => {
+          if (err instanceof ProviderError) throw err;
+          return "";
+        });
         const latencyMs = Date.now() - started;
         if (!response.ok) {
           const safeDetail = redactSecret(text.slice(0, 400), apiKey).trim();

@@ -41,6 +41,8 @@
     "@getlayers/observability": "workspace:*",
     "@getlayers/sandbox": "workspace:*",
     "@getlayers/custom-model-providers": "workspace:*",
+    "@getlayers/billing-gate": "workspace:*",
+    "@getlayers/invoicing": "workspace:*",
     "@getlayers/admin-access": "workspace:*",
     "@getlayers/sandbox-adapters": "workspace:*",
     "@getlayers/deployment-targets": "workspace:*",

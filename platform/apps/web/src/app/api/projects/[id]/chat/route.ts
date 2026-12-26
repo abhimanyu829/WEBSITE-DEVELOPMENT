@@ -2,6 +2,7 @@ import { chatRequestSchema } from "@getlayers/shared";
 import { requireAuthContext } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
 import { logEvent, requestContext } from "@/lib/logger";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { runAiEdit } from "@/lib/services/ai-pipeline";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +14,7 @@ export async function POST(request: Request, ctx: Ctx) {
   const { requestId } = requestContext(request);
   try {
     const auth = await requireAuthContext();
+    await enforceRateLimit(`ai-edit:${auth.orgId}:${auth.userId}`, 30, 60_000, "Too many AI edit requests. Wait a moment and try again.");
     const { id } = await ctx.params;
     const input = await readJson(request, chatRequestSchema);
     const result = await runAiEdit({

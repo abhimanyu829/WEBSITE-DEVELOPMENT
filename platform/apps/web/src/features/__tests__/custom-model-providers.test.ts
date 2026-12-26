@@ -309,7 +309,7 @@ describe("custom provider admin CRUD, events and secret handling", () => {
       actorUserId: "admin-1",
       providerKey: "missingkey",
       displayName: "Missing key",
-      baseUrl: "https://api.example.com/v1",
+      baseUrl: "https://api.cerebras.ai/v1",
       apiKeyEnvVar: "CEREBRAS_API_KEY",
       isEnabled: true,
     })).rejects.toMatchObject({ code: "PROVIDER_NOT_CONFIGURED" });
@@ -327,7 +327,7 @@ describe("custom provider admin CRUD, events and secret handling", () => {
       actorUserId: "admin-1",
       providerKey: "disabledfirst",
       displayName: "Disabled first",
-      baseUrl: "https://api.example.com/v1",
+      baseUrl: "https://api.x.ai/v1",
       apiKeyEnvVar: "XAI_API_KEY",
     });
     const before = await adminEventsFor("disabledfirst");

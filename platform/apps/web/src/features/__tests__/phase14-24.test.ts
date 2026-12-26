@@ -536,6 +536,7 @@ describe("Phase 18 connectors fail closed", () => {
     });
     const workflow = await createConnectorWorkflow({
       orgId,
+      userId: "u1",
       name: "List repos workflow",
       trigger: { type: "manual" },
       steps: [{ connectionId: connection.id, action: "list_repos", input: {} }],
@@ -550,7 +551,7 @@ describe("Phase 18 connectors fail closed", () => {
     );
     expect(missingConnection.code).toBe("VALIDATION_ERROR");
     const badAction = await expectAppError(
-      createConnectorWorkflow({ orgId, name: "Bad action", trigger: { type: "manual" }, steps: [{ connectionId: connection.id, action: "drop_database", input: {} }] }),
+      createConnectorWorkflow({ orgId, userId: "u1", name: "Bad action", trigger: { type: "manual" }, steps: [{ connectionId: connection.id, action: "drop_database", input: {} }] }),
     );
     expect(badAction.code).toBe("VALIDATION_ERROR");
   });
