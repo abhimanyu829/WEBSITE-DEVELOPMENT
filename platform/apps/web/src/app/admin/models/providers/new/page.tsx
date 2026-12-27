@@ -15,7 +15,7 @@ export default async function NewCustomModelProviderPage() {
       <div className="admin-head">
         <div>
           <h1>Add model provider</h1>
-          <p>Add an OpenAI-compatible provider by base URL, model IDs and the name of the environment variable holding its API key.</p>
+          <p>Connect any OpenAI-compatible provider with its Base URL, encrypted API key, models, and optional headers — no .env edits required.</p>
         </div>
         <Link href="/admin/models/providers" className="btn btn-ghost btn-sm">Back</Link>
       </div>

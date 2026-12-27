@@ -17,6 +17,7 @@ import { sanitizeAgentSummary, validateAgentResponse, type ProposedToolCall } fr
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { CUSTOM_PROVIDER_FEATURE_KEY, ensureCustomProviderSeeds } from "./bootstrap";
 import { listPlanPolicies } from "@getlayers/custom-model-providers";
+import { decryptProviderApiKey, decryptProviderHeaders } from "./vault";
 
 export interface CustomProviderRuntimeServiceDeps extends CustomProviderRuntimeDeps {
   store?: ReturnType<typeof getStore>;
@@ -63,8 +64,10 @@ export async function listCustomStudioModels(input: {
   for (const row of rows) {
     if (String(row.provider_type ?? "openai_compatible") !== "openai_compatible") continue;
     if (row.health_status === "down") continue;
-    const envVar = String(row.api_key_env_var ?? "");
-    if (!isConfigured(envVar, env)) continue;
+    const envVar = typeof row.api_key_env_var === "string" ? row.api_key_env_var : "";
+    const hasStoredKey = typeof row.encrypted_api_key === "string" && row.encrypted_api_key.trim().length > 0;
+    const hasHeaders = Array.isArray(row.custom_headers_keys) && row.custom_headers_keys.length > 0;
+    if (!hasStoredKey && !hasHeaders && !(envVar && isConfigured(envVar, env))) continue;
     const providerKey = String(row.provider_key);
     const displayName = String(row.display_name ?? providerKey);
     const configuredModels = Array.isArray(row.models_available) ? (row.models_available as unknown[]).map(String) : [];
@@ -99,6 +102,11 @@ export async function resolveCustomEndpointForOrg(input: {
   const store = input.deps?.store ?? getStore();
   return resolveModelEndpoint(input.modelId, input.orgId, {
     store,
+    hydrateConfig: (config) => ({
+      ...config,
+      api_key: decryptProviderApiKey(config.encrypted_api_key, config.provider_key),
+      custom_headers: decryptProviderHeaders(config.encrypted_headers, config.provider_key),
+    }),
     ...(input.deps?.envLookup ? { envLookup: input.deps.envLookup } : {}),
     ...(input.deps?.fetchImpl ? { fetchImpl: input.deps.fetchImpl } : {}),
     ...(input.deps?.sleep ? { sleep: input.deps.sleep } : {}),

@@ -22,6 +22,13 @@ import {
   type CustomProviderType,
 } from "@getlayers/custom-model-providers";
 import { ensureCustomProviderSeeds } from "./bootstrap";
+import {
+  decryptProviderApiKey,
+  decryptProviderHeaders,
+  encryptProviderSecret,
+  maskKeyLast4,
+  sanitizeCustomHeaders,
+} from "./vault";
 
 const ADMIN_ACTIONS = [
   "created",
@@ -165,14 +172,41 @@ function validateBaseUrlOrThrow(baseUrl: string, providerKey: string): string {
   }
 }
 
-function providerConfig(row: Record<string, unknown>): CustomProviderConfig {
+function sanitizeModelMetadata(value: unknown): Record<string, { name?: string; reasoning?: boolean; image?: boolean }> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, { name?: string; reasoning?: boolean; image?: boolean }> = {};
+  for (const [id, meta] of Object.entries(value as Record<string, unknown>)) {
+    const cleanId = id.trim();
+    if (!cleanId || cleanId.length > 160 || !meta || typeof meta !== "object") continue;
+    const rec = meta as Record<string, unknown>;
+    out[cleanId] = {
+      ...(typeof rec.name === "string" && rec.name.trim() ? { name: rec.name.trim().slice(0, 120) } : {}),
+      reasoning: rec.reasoning === true,
+      image: rec.image === true,
+    };
+  }
+  return out;
+}
+
+function providerConfig(row: Record<string, unknown>, options: { decrypt?: boolean } = {}): CustomProviderConfig {
+  const key = String(row.provider_key);
+  const envVar = typeof row.api_key_env_var === "string" && row.api_key_env_var.trim() ? row.api_key_env_var.trim() : null;
+  const encKey = typeof row.encrypted_api_key === "string" ? row.encrypted_api_key : null;
+  const encHeaders = typeof row.encrypted_headers === "string" ? row.encrypted_headers : null;
   return {
     ...(typeof row.id === "string" ? { id: row.id } : {}),
-    provider_key: String(row.provider_key),
+    provider_key: key,
     display_name: String(row.display_name),
     provider_type: (row.provider_type ?? "openai_compatible") as CustomProviderType,
     base_url: String(row.base_url),
-    api_key_env_var: String(row.api_key_env_var),
+    api_key_env_var: envVar,
+    api_key_last4: typeof row.api_key_last4 === "string" ? row.api_key_last4 : null,
+    custom_headers_keys: Array.isArray(row.custom_headers_keys) ? row.custom_headers_keys.map(String) : [],
+    model_metadata: sanitizeModelMetadata(row.model_metadata),
+    ...(options.decrypt ? {
+      api_key: decryptProviderApiKey(encKey, key),
+      custom_headers: decryptProviderHeaders(encHeaders, key),
+    } : {}),
     default_model_id: typeof row.default_model_id === "string" ? row.default_model_id : null,
     models_available: Array.isArray(row.models_available) ? row.models_available.map(String) : [],
     capabilities: row.capabilities && typeof row.capabilities === "object" ? (row.capabilities as Record<string, unknown>) : {},
@@ -189,11 +223,15 @@ function providerConfig(row: Record<string, unknown>): CustomProviderConfig {
   };
 }
 
-/** Admin-safe projection: env var NAME + presence boolean only, never its value. */
+/** Admin-safe projection: env var NAME + masked last4 presence only, NEVER raw keys or header values. */
 export function projectCustomProvider(row: Record<string, unknown>, deps?: CustomProviderServiceDeps): Record<string, unknown> {
-  const config = providerConfig(row);
+  const config = providerConfig(row, { decrypt: false });
   const env = envOf(deps);
-  const configured = isConfigured(config.api_key_env_var, env);
+  const hasStoredKey = typeof row.encrypted_api_key === "string" && row.encrypted_api_key.trim().length > 0;
+  const hasStoredHeaders = Array.isArray(row.custom_headers_keys) && row.custom_headers_keys.length > 0;
+  const envVarName = config.api_key_env_var ?? "";
+  const envVarConfigured = envVarName ? isConfigured(envVarName, env) : false;
+  const configured = hasStoredKey || envVarConfigured || hasStoredHeaders;
   const models = sanitizeModels(config.models_available);
   return {
     id: row.id ?? null,
@@ -205,12 +243,16 @@ export function projectCustomProvider(row: Record<string, unknown>, deps?: Custo
     provider_type: config.provider_type,
     baseUrl: config.base_url,
     base_url: config.base_url,
-    apiKeyEnvVar: config.api_key_env_var,
-    api_key_env_var: config.api_key_env_var,
+    apiKeyEnvVar: envVarName,
+    api_key_env_var: envVarName,
+    hasStoredKey,
+    apiKeyLast4: config.api_key_last4 ?? null,
+    customHeadersKeys: config.custom_headers_keys ?? [],
+    modelMetadata: config.model_metadata ?? {},
     envConfigured: configured,
     env_configured: configured,
     envStatus: configured ? "configured" : "not_configured",
-    envPresence: { name: config.api_key_env_var, configured },
+    envPresence: { name: envVarName || "vault", configured },
     defaultModelId: config.default_model_id ?? null,
     default_model_id: config.default_model_id ?? null,
     modelsAvailable: models,
@@ -302,7 +344,10 @@ export async function createCustomProvider(input: {
   displayName: string;
   providerType?: CustomProviderType;
   baseUrl: string;
-  apiKeyEnvVar: string;
+  apiKeyEnvVar?: string | null;
+  apiKey?: string | null;
+  customHeaders?: Record<string, string> | null;
+  modelMetadata?: Record<string, { name?: string; reasoning?: boolean; image?: boolean }> | null;
   defaultModelId?: string | null;
   modelsAvailable?: string[];
   capabilities?: Record<string, unknown>;
@@ -324,14 +369,25 @@ export async function createCustomProvider(input: {
     throw new AppError("VALIDATION_ERROR", "Unknown provider type.", 400);
   }
   const baseUrl = validateBaseUrlOrThrow(input.baseUrl, providerKey);
-  const apiKeyEnvVar = validateEnvVarName(input.apiKeyEnvVar);
-  assertEnvKeyAllowedForBaseUrl(apiKeyEnvVar, baseUrl, providerKey);
+  const rawEnvVar = typeof input.apiKeyEnvVar === "string" ? input.apiKeyEnvVar.trim() : "";
+  const apiKeyEnvVar = rawEnvVar ? validateEnvVarName(rawEnvVar) : null;
+  const rawApiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
+  const cleanHeaders = sanitizeCustomHeaders(input.customHeaders ?? {});
+  const headerKeys = Object.keys(cleanHeaders);
+  if (apiKeyEnvVar && !rawApiKey) {
+    assertEnvKeyAllowedForBaseUrl(apiKeyEnvVar, baseUrl, providerKey);
+  }
   const env = envOf(input.deps);
-  if (input.isEnabled === true && !isConfigured(apiKeyEnvVar, env)) {
-    throw new AppError("PROVIDER_NOT_CONFIGURED", `Cannot enable ${providerKey}: ${apiKeyEnvVar} is not set in .env.`, 409, { code: "PROVIDER_NOT_CONFIGURED", envVar: apiKeyEnvVar });
+  const hasAnyAuth = Boolean(rawApiKey) || headerKeys.length > 0 || (apiKeyEnvVar ? isConfigured(apiKeyEnvVar, env) : false);
+  if (input.isEnabled === true && !hasAnyAuth) {
+    throw new AppError("PROVIDER_NOT_CONFIGURED", `Cannot enable ${providerKey}: add an API key, custom auth header, or configured env var.`, 409, { code: "PROVIDER_NOT_CONFIGURED" });
   }
   const duplicate = await store.getOne<Record<string, unknown>>("custom_model_providers", { provider_key: providerKey });
   if (duplicate) throw new AppError("CONFLICT", `Custom provider "${providerKey}" already exists.`, 409);
+  const encryptedApiKey = rawApiKey ? encryptProviderSecret(rawApiKey, providerKey, "api_key") : null;
+  const apiKeyLast4 = rawApiKey ? maskKeyLast4(rawApiKey) : null;
+  const encryptedHeaders = headerKeys.length > 0 ? encryptProviderSecret(JSON.stringify(cleanHeaders), providerKey, "headers") : null;
+  const modelMetadata = sanitizeModelMetadata(input.modelMetadata ?? {});
   const timeoutMs = Number.isFinite(input.timeoutMs) ? Math.min(Math.max(Math.trunc(Number(input.timeoutMs)), 1000), 600_000) : 60_000;
   const maxRetries = Number.isFinite(input.maxRetries) ? Math.min(Math.max(Math.trunc(Number(input.maxRetries)), 0), 5) : 2;
   const now = nowIso();
@@ -341,6 +397,11 @@ export async function createCustomProvider(input: {
     provider_type: providerType,
     base_url: baseUrl,
     api_key_env_var: apiKeyEnvVar,
+    encrypted_api_key: encryptedApiKey,
+    api_key_last4: apiKeyLast4,
+    encrypted_headers: encryptedHeaders,
+    custom_headers_keys: headerKeys,
+    model_metadata: modelMetadata,
     default_model_id: input.defaultModelId?.trim() || null,
     models_available: sanitizeModels(input.modelsAvailable ?? (input.defaultModelId ? [input.defaultModelId] : [])),
     capabilities: sanitizeCapabilities(input.capabilities),
@@ -385,7 +446,12 @@ export async function updateCustomProvider(input: {
     displayName?: string | undefined;
     providerType?: CustomProviderType | undefined;
     baseUrl?: string | undefined;
-    apiKeyEnvVar?: string | undefined;
+    apiKeyEnvVar?: string | null | undefined;
+    apiKey?: string | null | undefined;
+    clearApiKey?: boolean | undefined;
+    customHeaders?: Record<string, string> | null | undefined;
+    clearHeaders?: boolean | undefined;
+    modelMetadata?: Record<string, { name?: string | undefined; reasoning?: boolean | undefined; image?: boolean | undefined }> | null | undefined;
     defaultModelId?: string | null | undefined;
     modelsAvailable?: string[] | undefined;
     capabilities?: Record<string, unknown> | undefined;
@@ -415,33 +481,62 @@ export async function updateCustomProvider(input: {
     patch.provider_type = input.patch.providerType;
   }
   if (input.patch.baseUrl !== undefined) patch.base_url = validateBaseUrlOrThrow(input.patch.baseUrl, key);
-  if (input.patch.apiKeyEnvVar !== undefined) patch.api_key_env_var = validateEnvVarName(input.patch.apiKeyEnvVar);
+  if (input.patch.apiKeyEnvVar !== undefined) {
+    const cleanedEnv = typeof input.patch.apiKeyEnvVar === "string" ? input.patch.apiKeyEnvVar.trim() : "";
+    patch.api_key_env_var = cleanedEnv ? validateEnvVarName(cleanedEnv) : null;
+  }
+  if (input.patch.clearApiKey === true) {
+    patch.encrypted_api_key = null;
+    patch.api_key_last4 = null;
+  } else if (typeof input.patch.apiKey === "string" && input.patch.apiKey.trim()) {
+    const secret = input.patch.apiKey.trim();
+    patch.encrypted_api_key = encryptProviderSecret(secret, key, "api_key");
+    patch.api_key_last4 = maskKeyLast4(secret);
+  }
+  if (input.patch.clearHeaders === true) {
+    patch.encrypted_headers = null;
+    patch.custom_headers_keys = [];
+  } else if (input.patch.customHeaders !== undefined && input.patch.customHeaders !== null) {
+    const cleanHeaders = sanitizeCustomHeaders(input.patch.customHeaders);
+    const headerKeys = Object.keys(cleanHeaders);
+    patch.encrypted_headers = headerKeys.length > 0 ? encryptProviderSecret(JSON.stringify(cleanHeaders), key, "headers") : null;
+    patch.custom_headers_keys = headerKeys;
+  }
+  if (input.patch.modelMetadata !== undefined) {
+    patch.model_metadata = sanitizeModelMetadata(input.patch.modelMetadata ?? {});
+  }
   if (input.patch.defaultModelId !== undefined) patch.default_model_id = input.patch.defaultModelId?.trim() || null;
   if (input.patch.modelsAvailable !== undefined) patch.models_available = sanitizeModels(input.patch.modelsAvailable);
   if (input.patch.capabilities !== undefined) patch.capabilities = sanitizeCapabilities(input.patch.capabilities);
-  if (input.patch.isEnabled !== undefined) {
-    if (input.patch.isEnabled === true) {
-      const envVar = String(patch.api_key_env_var ?? existing.api_key_env_var);
-      if (!isConfigured(envVar, env)) {
-        throw new AppError("PROVIDER_NOT_CONFIGURED", `Cannot enable ${key}: ${envVar} is not set in .env.`, 409, { code: "PROVIDER_NOT_CONFIGURED", envVar });
-      }
-    }
-    patch.is_enabled = input.patch.isEnabled;
+  const nextHasStoredKey = patch.encrypted_api_key !== undefined
+    ? Boolean(patch.encrypted_api_key)
+    : Boolean(existing.encrypted_api_key);
+  const nextHasHeaders = patch.custom_headers_keys !== undefined
+    ? Array.isArray(patch.custom_headers_keys) && patch.custom_headers_keys.length > 0
+    : Array.isArray(existing.custom_headers_keys) && existing.custom_headers_keys.length > 0;
+  const effectiveBaseUrl = String(patch.base_url ?? existing.base_url);
+  const effectiveEnvVar = patch.api_key_env_var !== undefined
+    ? (typeof patch.api_key_env_var === "string" ? patch.api_key_env_var : "")
+    : (typeof existing.api_key_env_var === "string" ? existing.api_key_env_var : "");
+  const effectiveEnvConfigured = effectiveEnvVar ? isConfigured(effectiveEnvVar, env) : false;
+  if (input.patch.isEnabled === true && !nextHasStoredKey && !nextHasHeaders && !effectiveEnvConfigured) {
+    throw new AppError("PROVIDER_NOT_CONFIGURED", `Cannot enable ${key}: add an API key, custom auth header, or configured env var.`, 409, { code: "PROVIDER_NOT_CONFIGURED" });
   }
+  if (input.patch.isEnabled !== undefined) patch.is_enabled = input.patch.isEnabled;
   if (input.patch.isDefaultFallback !== undefined) patch.is_default_fallback = input.patch.isDefaultFallback;
   if (input.patch.timeoutMs !== undefined) patch.timeout_ms = Number.isFinite(input.patch.timeoutMs) ? Math.min(Math.max(Math.trunc(Number(input.patch.timeoutMs)), 1000), 600_000) : 60_000;
   if (input.patch.maxRetries !== undefined) patch.max_retries = Number.isFinite(input.patch.maxRetries) ? Math.min(Math.max(Math.trunc(Number(input.patch.maxRetries)), 0), 5) : 2;
   if (input.patch.notes !== undefined) patch.notes = input.patch.notes?.trim().slice(0, 1000) || null;
 
-  const effectiveBaseUrl = String(patch.base_url ?? existing.base_url);
-  const effectiveEnvVar = String(patch.api_key_env_var ?? existing.api_key_env_var);
-  assertEnvKeyAllowedForBaseUrl(effectiveEnvVar, effectiveBaseUrl, key);
+  if (effectiveEnvVar && !nextHasStoredKey) {
+    assertEnvKeyAllowedForBaseUrl(effectiveEnvVar, effectiveBaseUrl, key);
+  }
   const endpointChanged = patch.base_url !== undefined && String(patch.base_url) !== String(existing.base_url);
-  const envVarChanged = patch.api_key_env_var !== undefined && String(patch.api_key_env_var) !== String(existing.api_key_env_var);
+  const envVarChanged = patch.api_key_env_var !== undefined && String(patch.api_key_env_var ?? "") !== String(existing.api_key_env_var ?? "");
   const wasEnabled = existing.is_enabled === true;
   if (wasEnabled && (endpointChanged || envVarChanged)) {
-    if (!isConfigured(effectiveEnvVar, env)) {
-      throw new AppError("PROVIDER_NOT_CONFIGURED", `Cannot update ${key}: ${effectiveEnvVar} is not set in .env.`, 409, { code: "PROVIDER_NOT_CONFIGURED", envVar: effectiveEnvVar });
+    if (!nextHasStoredKey && !nextHasHeaders && !effectiveEnvConfigured) {
+      throw new AppError("PROVIDER_NOT_CONFIGURED", `Cannot update ${key}: no credential configured.`, 409, { code: "PROVIDER_NOT_CONFIGURED" });
     }
     // Force re-verification before forwarding credentials to a changed endpoint/key.
     patch.is_enabled = false;
@@ -554,8 +649,8 @@ export async function testCustomProviderConnection(input: {
   const key = validateProviderKey(input.providerKey);
   const row = await store.getOne<Record<string, unknown>>("custom_model_providers", { provider_key: key });
   if (!row) throw new AppError("NOT_FOUND", "Custom model provider not found.", 404);
-  const config = providerConfig(row);
-  assertEnvKeyAllowedForBaseUrl(config.api_key_env_var, config.base_url, key);
+  const config = providerConfig(row, { decrypt: true });
+  if (config.api_key_env_var && !config.api_key) assertEnvKeyAllowedForBaseUrl(config.api_key_env_var, config.base_url, key);
   const result = await testProviderConnection(config, input.deps);
   const event = await recordProviderHealthEvent({
     provider_key: key,
@@ -590,8 +685,8 @@ export async function fetchCustomProviderModels(input: {
   const key = validateProviderKey(input.providerKey);
   const row = await store.getOne<Record<string, unknown>>("custom_model_providers", { provider_key: key });
   if (!row) throw new AppError("NOT_FOUND", "Custom model provider not found.", 404);
-  const config = providerConfig(row);
-  assertEnvKeyAllowedForBaseUrl(config.api_key_env_var, config.base_url, key);
+  const config = providerConfig(row, { decrypt: true });
+  if (config.api_key_env_var && !config.api_key) assertEnvKeyAllowedForBaseUrl(config.api_key_env_var, config.base_url, key);
   const started = Date.now();
   try {
     const models = await listProviderModels(config, input.deps);
@@ -645,8 +740,8 @@ export async function runCustomProviderHealthCheck(input: {
   const key = validateProviderKey(input.providerKey);
   const row = await store.getOne<Record<string, unknown>>("custom_model_providers", { provider_key: key });
   if (!row) throw new AppError("NOT_FOUND", "Custom model provider not found.", 404);
-  const config = providerConfig(row);
-  assertEnvKeyAllowedForBaseUrl(config.api_key_env_var, config.base_url, key);
+  const config = providerConfig(row, { decrypt: true });
+  if (config.api_key_env_var && !config.api_key) assertEnvKeyAllowedForBaseUrl(config.api_key_env_var, config.base_url, key);
   const outcome = await runProviderHealthCheck(config, input.deps);
   await recordProviderHealthEvent(outcome.event, store);
   const now = outcome.checkedAt;

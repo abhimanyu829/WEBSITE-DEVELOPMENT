@@ -272,14 +272,20 @@ export class OpenAICompatibleAdapter implements CustomProviderAdapter {
 
   constructor(config: CustomProviderConfig, deps: CustomProviderRuntimeDeps = {}) {
     this.providerKey = config.provider_key;
-    if (!isAllowedProviderEnvVarName(config.api_key_env_var)) {
+    const rawEnvVar = typeof config.api_key_env_var === "string" ? config.api_key_env_var.trim() : "";
+    const hasInlineKey = typeof config.api_key === "string" && config.api_key.trim().length > 0;
+    const hasCustomHeaders = Boolean(config.custom_headers && Object.keys(config.custom_headers).length > 0);
+    if (rawEnvVar && !isAllowedProviderEnvVarName(rawEnvVar)) {
       throw new ProviderError("PROVIDER_ERROR", this.providerKey, "Unsupported provider API key environment variable.");
     }
-    this.apiKeyEnvVar = config.api_key_env_var;
+    if (!rawEnvVar && !hasInlineKey && !hasCustomHeaders) {
+      throw new ProviderError("API_KEY_MISSING", this.providerKey, "Configure an API key, custom auth header, or env var name.");
+    }
+    this.apiKeyEnvVar = rawEnvVar;
     this.config = config;
     this.baseUrl = validateProviderBaseUrl(config.base_url, config.provider_key);
-    const allowedHosts = CORE_ENV_ALLOWED_HOSTS[this.apiKeyEnvVar];
-    if (allowedHosts) {
+    const allowedHosts = this.apiKeyEnvVar ? CORE_ENV_ALLOWED_HOSTS[this.apiKeyEnvVar] : undefined;
+    if (allowedHosts && !hasInlineKey) {
       const host = stripBrackets(new URL(this.baseUrl).hostname.toLowerCase()).replace(/\.+$/, "");
       if (!allowedHosts.includes(host)) {
         throw new ProviderError("BASE_URL_BLOCKED", this.providerKey, `Core credential ${this.apiKeyEnvVar} cannot be sent to host "${host}".`);
@@ -294,12 +300,34 @@ export class OpenAICompatibleAdapter implements CustomProviderAdapter {
     this.maxRetries = Number.isFinite(configuredRetries) ? Math.max(0, Math.min(5, Math.trunc(configuredRetries))) : DEFAULT_MAX_RETRIES;
   }
 
-  private getApiKey(): string {
-    const value = this.envLookup(this.apiKeyEnvVar);
-    if (typeof value !== "string" || value.trim().length === 0) {
+  private getApiKey(): string | null {
+    if (typeof this.config.api_key === "string" && this.config.api_key.trim().length > 0) {
+      return this.config.api_key.trim();
+    }
+    if (this.apiKeyEnvVar) {
+      const value = this.envLookup(this.apiKeyEnvVar);
+      if (typeof value === "string" && value.trim().length > 0) {
+        return value.trim();
+      }
+      if (this.config.custom_headers && Object.keys(this.config.custom_headers).length > 0) {
+        return null;
+      }
       throw new ProviderError("API_KEY_MISSING", this.providerKey, `Required environment variable ${this.apiKeyEnvVar} is not configured.`);
     }
-    return value.trim();
+    if (this.config.custom_headers && Object.keys(this.config.custom_headers).length > 0) {
+      return null;
+    }
+    throw new ProviderError("API_KEY_MISSING", this.providerKey, "Provider API key is not configured.");
+  }
+
+  private redactAllSecrets(message: string, apiKey: string | null): string {
+    let out = apiKey ? redactSecret(message, apiKey) : message;
+    if (this.config.custom_headers) {
+      for (const val of Object.values(this.config.custom_headers)) {
+        if (val && val.length >= 4) out = redactSecret(out, val);
+      }
+    }
+    return out;
   }
 
   private async request(input: {
@@ -311,17 +339,27 @@ export class OpenAICompatibleAdapter implements CustomProviderAdapter {
     const apiKey = this.getApiKey();
     const url = `${this.baseUrl}${input.path.startsWith("/") ? input.path : `/${input.path}`}`;
     await assertResolvedHostAllowed(new URL(url), this.providerKey);
+    const headers: Record<string, string> = {
+      Accept: input.accept ?? "application/json",
+      "Content-Type": "application/json",
+    };
+    if (this.config.custom_headers) {
+      for (const [key, val] of Object.entries(this.config.custom_headers)) {
+        if (key && val && !["host", "content-length", "transfer-encoding", "connection", "cookie"].includes(key.toLowerCase())) {
+          headers[key] = val;
+        }
+      }
+    }
+    if (apiKey && !Object.keys(headers).some((k) => k.toLowerCase() === "authorization")) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
     let lastError: ProviderError | null = null;
     for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
       const started = Date.now();
       try {
         const response = await this.fetchImpl(url, {
           method: input.method,
-          headers: {
-            Accept: input.accept ?? "application/json",
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${apiKey}`,
-          },
+          headers,
           ...(input.body ? { body: JSON.stringify(input.body) } : {}),
           redirect: "error",
           signal: AbortSignal.timeout(this.timeoutMs),
@@ -332,7 +370,7 @@ export class OpenAICompatibleAdapter implements CustomProviderAdapter {
         });
         const latencyMs = Date.now() - started;
         if (!response.ok) {
-          const safeDetail = redactSecret(text.slice(0, 400), apiKey).trim();
+          const safeDetail = this.redactAllSecrets(text.slice(0, 400), apiKey).trim();
           const code =
             response.status === 401 || response.status === 403
               ? "PROVIDER_UNAUTHORIZED"
@@ -352,7 +390,7 @@ export class OpenAICompatibleAdapter implements CustomProviderAdapter {
           }
           throw error;
         }
-        return { text, httpStatus: response.status, latencyMs, apiKey };
+        return { text, httpStatus: response.status, latencyMs, apiKey: apiKey ?? "" };
       } catch (error) {
         if (error instanceof ProviderError) {
           if (error.retryable && attempt < this.maxRetries) {
@@ -367,7 +405,9 @@ export class OpenAICompatibleAdapter implements CustomProviderAdapter {
         const wrapped = new ProviderError(
           timedOut ? "PROVIDER_TIMEOUT" : "PROVIDER_ERROR",
           this.providerKey,
-          timedOut ? `${this.providerKey} did not respond within ${this.timeoutMs}ms.` : `${this.providerKey} request failed: ${redactSecret(maybe?.message ?? "network error", apiKey)}`,
+          timedOut
+            ? `${this.providerKey} did not respond within ${this.timeoutMs}ms.`
+            : `${this.providerKey} request failed: ${this.redactAllSecrets(maybe?.message ?? "network error", apiKey)}`,
           { retryable: true },
         );
         if (attempt < this.maxRetries) {
@@ -388,10 +428,11 @@ export class OpenAICompatibleAdapter implements CustomProviderAdapter {
       return { ok: true, latencyMs: result.latencyMs, httpStatus: result.httpStatus };
     } catch (error) {
       const providerError = error instanceof ProviderError ? error : new ProviderError("PROVIDER_ERROR", this.providerKey, "Connection test failed.");
+      const activeKey = typeof this.config.api_key === "string" && this.config.api_key.trim() ? this.config.api_key.trim() : this.apiKeyEnvVar ? this.envLookup(this.apiKeyEnvVar) ?? null : null;
       return {
         ok: false,
         latencyMs: Date.now() - started,
-        error: redactSecret(providerError.message, this.envLookup(this.apiKeyEnvVar)),
+        error: this.redactAllSecrets(providerError.message, activeKey),
         errorCode: providerError.code,
         ...(providerError.httpStatus !== undefined ? { httpStatus: providerError.httpStatus } : {}),
       };

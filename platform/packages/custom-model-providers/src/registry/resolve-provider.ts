@@ -3,12 +3,13 @@ import { AppError } from "@getlayers/shared";
 import { OpenAICompatibleAdapter } from "../adapters/openai-compatible";
 import { parseCustomModelIdentifier, resolveProvider } from "./list-providers";
 import { checkCustomProviderPlanPolicy } from "./plan-policy";
-import type { CustomProviderRuntimeDeps, ResolvedModelEndpoint } from "../types";
+import type { CustomProviderConfig, CustomProviderRuntimeDeps, ResolvedModelEndpoint } from "../types";
 
 export const CUSTOM_PROVIDER_FEATURE_KEY = "studio.model.custom_provider";
 
 export interface ResolveModelEndpointDeps extends CustomProviderRuntimeDeps {
   store?: BaseStore;
+  hydrateConfig?: (config: CustomProviderConfig) => CustomProviderConfig;
 }
 
 /**
@@ -79,7 +80,8 @@ export async function resolveModelEndpoint(modelId: string, orgId: string, deps:
   }
   if (!policy.policy) return null;
 
-  const adapter = new OpenAICompatibleAdapter(config, {
+  const hydratedConfig = deps.hydrateConfig ? deps.hydrateConfig(config) : config;
+  const adapter = new OpenAICompatibleAdapter(hydratedConfig, {
     ...(deps.envLookup ? { envLookup: deps.envLookup } : {}),
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     ...(deps.sleep ? { sleep: deps.sleep } : {}),

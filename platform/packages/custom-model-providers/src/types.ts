@@ -8,7 +8,16 @@ export interface CustomProviderConfig {
   display_name: string;
   provider_type: CustomProviderType;
   base_url: string;
-  api_key_env_var: string;
+  api_key_env_var?: string | null;
+  /** Runtime-only decrypted API key (never persisted in plaintext or returned to clients). */
+  api_key?: string | null;
+  /** Runtime-only decrypted custom headers (never persisted in plaintext or returned to clients). */
+  custom_headers?: Record<string, string> | null;
+  encrypted_api_key?: string | null;
+  api_key_last4?: string | null;
+  encrypted_headers?: string | null;
+  custom_headers_keys?: string[];
+  model_metadata?: Record<string, { name?: string; reasoning?: boolean; image?: boolean }>;
   default_model_id?: string | null;
   models_available?: string[];
   capabilities?: Record<string, unknown>;

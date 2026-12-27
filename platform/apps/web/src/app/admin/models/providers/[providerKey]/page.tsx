@@ -28,6 +28,10 @@ export default async function CustomModelProviderEditPage({ params }: Props) {
     providerType: text(p.providerType ?? p.provider_type, "openai_compatible"),
     baseUrl: text(p.baseUrl ?? p.base_url),
     apiKeyEnvVar: text(p.apiKeyEnvVar ?? p.api_key_env_var),
+    hasStoredKey: p.hasStoredKey === true,
+    apiKeyLast4: typeof p.apiKeyLast4 === "string" ? p.apiKeyLast4 : null,
+    customHeadersKeys: Array.isArray(p.customHeadersKeys) ? (p.customHeadersKeys as unknown[]).map(String) : [],
+    modelMetadata: (p.modelMetadata && typeof p.modelMetadata === "object" ? (p.modelMetadata as ProviderFormInitial["modelMetadata"]) : {}) ?? {},
     defaultModelId: typeof (p.defaultModelId ?? p.default_model_id) === "string" ? String(p.defaultModelId ?? p.default_model_id) : "",
     modelsAvailable: Array.isArray(p.modelsAvailable) ? (p.modelsAvailable as unknown[]).map(String) : [],
     capabilities: (p.capabilities as ProviderFormInitial["capabilities"] | undefined) ?? {},
@@ -43,7 +47,7 @@ export default async function CustomModelProviderEditPage({ params }: Props) {
       <div className="admin-head">
         <div>
           <h1>{initial.displayName || initial.providerKey}</h1>
-          <p className="mono">{initial.providerKey} · env var {initial.apiKeyEnvVar}</p>
+          <p className="mono">{initial.providerKey} · {initial.hasStoredKey ? `vault key ••••${initial.apiKeyLast4 ?? "****"}` : initial.apiKeyEnvVar ? `env var ${initial.apiKeyEnvVar}` : "headers / no key"}</p>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <Link href="/admin/models/providers" className="btn btn-ghost btn-sm">Back</Link>
@@ -52,7 +56,13 @@ export default async function CustomModelProviderEditPage({ params }: Props) {
         </div>
       </div>
       <div className="alert info" style={{ marginBottom: 16, fontSize: 12.5 }}>
-        API key env var: <code>{initial.apiKeyEnvVar}</code> — status: {initial.envConfigured ? "✅ Configured (detected from server environment)" : "❌ Not set in .env"}. The secret value is never displayed. Update .env on the server and restart/reload to change it.
+        {initial.hasStoredKey
+          ? `✅ Encrypted API key stored in vault (••••${initial.apiKeyLast4 ?? "****"}). The raw key is never returned or logged.`
+          : initial.apiKeyEnvVar
+            ? `API key env var: ${initial.apiKeyEnvVar} — status: ${initial.envConfigured ? "✅ Configured" : "❌ Not set in .env"}. You can also enter a key below to store it encrypted (no .env edit needed).`
+            : initial.envConfigured
+              ? "✅ Configured via encrypted custom auth headers."
+              : "No API key stored yet. Enter one below (encrypted with AES-256-GCM at rest)."}
       </div>
       <CustomProviderForm mode="edit" initial={initial} />
       <section className="glass-card" style={{ marginTop: 18 }}>

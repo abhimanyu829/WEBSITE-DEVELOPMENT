@@ -7,14 +7,23 @@ import { createCustomProvider, listCustomProvidersAdmin } from "@/features/custo
 
 export const dynamic = "force-dynamic";
 
+const modelMetaSchema = z.object({
+  name: z.string().trim().max(120).optional(),
+  reasoning: z.boolean().optional(),
+  image: z.boolean().optional(),
+});
+
 const createSchema = z.object({
   providerKey: z.string().trim().min(2).max(50),
   displayName: z.string().trim().min(1).max(80),
   providerType: z.enum(["openai_compatible", "anthropic_compatible", "custom"]).optional(),
   baseUrl: z.string().trim().min(4).max(500),
-  apiKeyEnvVar: z.string().trim().refine(isAllowedProviderEnvVarName, {
+  apiKeyEnvVar: z.string().trim().refine((v) => !v || isAllowedProviderEnvVarName(v), {
     message: "API key env var must be a supported provider variable or a custom *_API_KEY name (e.g. TOKENROUTER_API_KEY).",
-  }),
+  }).nullable().optional(),
+  apiKey: z.string().trim().max(2000).nullable().optional(),
+  customHeaders: z.record(z.string(), z.string()).nullable().optional(),
+  modelMetadata: z.record(z.string(), modelMetaSchema).nullable().optional(),
   defaultModelId: z.string().trim().max(160).nullable().optional(),
   modelsAvailable: z.array(z.string().trim().min(1).max(160)).max(200).optional(),
   capabilities: z.record(z.string(), z.unknown()).optional(),
@@ -47,7 +56,10 @@ export async function POST(request: Request) {
       displayName: input.displayName,
       ...(input.providerType !== undefined ? { providerType: input.providerType } : {}),
       baseUrl: input.baseUrl,
-      apiKeyEnvVar: input.apiKeyEnvVar,
+      ...(input.apiKeyEnvVar !== undefined ? { apiKeyEnvVar: input.apiKeyEnvVar } : {}),
+      ...(input.apiKey !== undefined ? { apiKey: input.apiKey } : {}),
+      ...(input.customHeaders !== undefined ? { customHeaders: input.customHeaders } : {}),
+      ...(input.modelMetadata !== undefined ? { modelMetadata: input.modelMetadata as Record<string, { name?: string; reasoning?: boolean; image?: boolean }> } : {}),
       ...(input.defaultModelId !== undefined ? { defaultModelId: input.defaultModelId } : {}),
       ...(input.modelsAvailable !== undefined ? { modelsAvailable: input.modelsAvailable } : {}),
       ...(input.capabilities !== undefined ? { capabilities: input.capabilities } : {}),

@@ -9,13 +9,24 @@ export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ providerKey: string }> };
 
+const modelMetaSchema = z.object({
+  name: z.string().trim().max(120).optional(),
+  reasoning: z.boolean().optional(),
+  image: z.boolean().optional(),
+});
+
 const patchSchema = z.object({
   displayName: z.string().trim().min(1).max(80).optional(),
   providerType: z.enum(["openai_compatible", "anthropic_compatible", "custom"]).optional(),
   baseUrl: z.string().trim().min(4).max(500).optional(),
-  apiKeyEnvVar: z.string().trim().refine(isAllowedProviderEnvVarName, {
+  apiKeyEnvVar: z.string().trim().refine((v) => !v || isAllowedProviderEnvVarName(v), {
     message: "API key env var must be a supported provider variable or a custom *_API_KEY name (e.g. TOKENROUTER_API_KEY).",
-  }).optional(),
+  }).nullable().optional(),
+  apiKey: z.string().trim().max(2000).nullable().optional(),
+  clearApiKey: z.boolean().optional(),
+  customHeaders: z.record(z.string(), z.string()).nullable().optional(),
+  clearHeaders: z.boolean().optional(),
+  modelMetadata: z.record(z.string(), modelMetaSchema).nullable().optional(),
   defaultModelId: z.string().trim().max(160).nullable().optional(),
   modelsAvailable: z.array(z.string().trim().min(1).max(160)).max(200).optional(),
   capabilities: z.record(z.string(), z.unknown()).optional(),
