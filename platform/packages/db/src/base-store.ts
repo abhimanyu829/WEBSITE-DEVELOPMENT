@@ -177,36 +177,50 @@ export abstract class BaseStore extends BasePrimitives {
   }): Promise<{ userId: string; orgId: string }> {
     let profile = await this.getOne<ProfileRow>("profiles", { clerk_user_id: input.clerkUserId });
     if (!profile) {
-      profile = await this.insert<ProfileRow>("profiles", {
-        clerk_user_id: input.clerkUserId,
-        email: input.email,
-        display_name: input.displayName,
-        avatar_url: input.avatarUrl ?? null,
-        is_platform_admin: false,
-        updated_at: nowIso(),
-      } as AnyRow);
+      try {
+        profile = await this.insert<ProfileRow>("profiles", {
+          clerk_user_id: input.clerkUserId,
+          email: input.email,
+          display_name: input.displayName,
+          avatar_url: input.avatarUrl ?? null,
+          is_platform_admin: false,
+          updated_at: nowIso(),
+        } as AnyRow);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/duplicate key|23505/i.test(msg)) throw err;
+        profile = await this.getOne<ProfileRow>("profiles", { clerk_user_id: input.clerkUserId });
+        if (!profile) throw err;
+      }
     }
     let org = await this.getOne<OrganizationRow>("organizations", { clerk_org_id: input.clerkOrgId });
     if (!org) {
       const existingSlugs = new Set((await this.listOrgs()).map((o) => o.slug));
       const slug = uniqueSlug(input.orgName || "workspace", existingSlugs);
-      org = await this.insert<OrganizationRow>("organizations", {
-        clerk_org_id: input.clerkOrgId,
-        name: input.orgName || "My workspace",
-        slug,
-        plan: "free",
-        plan_status: "active",
-        plan_source: "system",
-        plan_current_period_end: null,
-        suspended_at: null,
-        updated_at: nowIso(),
-      } as AnyRow);
-      await this.recordSubscription({
-        org_id: org.id,
-        plan: "free",
-        status: "active",
-        billing_cycle: "forever",
-      });
+      try {
+        org = await this.insert<OrganizationRow>("organizations", {
+          clerk_org_id: input.clerkOrgId,
+          name: input.orgName || "My workspace",
+          slug,
+          plan: "free",
+          plan_status: "active",
+          plan_source: "system",
+          plan_current_period_end: null,
+          suspended_at: null,
+          updated_at: nowIso(),
+        } as AnyRow);
+        await this.recordSubscription({
+          org_id: org.id,
+          plan: "free",
+          status: "active",
+          billing_cycle: "forever",
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/duplicate key|23505/i.test(msg)) throw err;
+        org = await this.getOne<OrganizationRow>("organizations", { clerk_org_id: input.clerkOrgId });
+        if (!org) throw err;
+      }
     }
     const membership = await this.getOne<OrganizationMemberRow>("organization_members", {
       org_id: org.id,
@@ -280,7 +294,13 @@ export abstract class BaseStore extends BasePrimitives {
       if (current) {
         await this.update<EntitlementRow>("entitlements", { org_id: orgId, feature }, { ...row });
       } else {
-        await this.insert<EntitlementRow>("entitlements", { ...row });
+        try {
+          await this.insert<EntitlementRow>("entitlements", { ...row });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!/duplicate key|23505/i.test(msg)) throw err;
+          await this.update<EntitlementRow>("entitlements", { org_id: orgId, feature }, { ...row });
+        }
       }
       out.push(row);
     }
