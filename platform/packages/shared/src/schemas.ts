@@ -87,7 +87,7 @@ export const modelConfigCreateSchema = z.object({
   description: z.string().trim().max(300).default(""),
   is_enabled: z.boolean().default(true),
   allowed_plans: z.array(z.enum(PLAN_IDS)).min(1).default(["pro", "enterprise"]),
-  max_tokens_per_run: z.number().int().min(256).max(128000).default(8000),
+  max_tokens_per_run: z.number().int().min(256).max(2_000_000).default(16000),
   rate_limit_per_minute: z.number().int().min(1).max(600).default(20),
   system_prompt: z.string().trim().max(8000).optional().nullable(),
   allowed_tools: z.array(z.string()).max(12).default(["update_file", "create_file", "delete_file"]),

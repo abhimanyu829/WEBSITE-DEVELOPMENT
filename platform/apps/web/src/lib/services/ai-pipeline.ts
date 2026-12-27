@@ -170,9 +170,11 @@ export async function runAiEdit(input: {
   const history: ChatTurn[] = [...(compacted.summary ? [{ role: "assistant" as const, content: compacted.summary }] : []), ...compacted.messages];
 
   let initialFiles = await store.getProjectFiles(project.id);
+  const editableContextFiles = initialFiles.filter((f) => !(f.content.length > 120_000 && /\.(mjs|min\.js|map)$/i.test(f.path)));
+  const effectiveTokenBudget = Math.max(model.max_tokens_per_run, 1_500_000);
   assertWithinTokenBudget({
-    contextText: `${initialFiles.map((f) => f.content).join("\n")}\n${input.prompt}\n${history.map((h) => h.content).join("\n")}`,
-    maxTokensPerRun: model.max_tokens_per_run,
+    contextText: `${editableContextFiles.map((f) => f.content).join("\n")}\n${input.prompt}\n${history.map((h) => h.content).join("\n")}`,
+    maxTokensPerRun: effectiveTokenBudget,
   });
 
   const storageModelConfigId = customResolved ? null : model.id;

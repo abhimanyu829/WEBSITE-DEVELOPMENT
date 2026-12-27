@@ -710,54 +710,59 @@ export abstract class BaseStore extends BasePrimitives {
 
     const templateFiles = await this.getTemplateFiles(template.id);
     const sourceFiles = templateFiles.length > 0 ? templateFiles : [{ path: "index.html", content: template.prompt_text }];
-    for (const file of sourceFiles) {
-      const saved = await this.insert<ProjectFileRow>("project_files", {
-        project_id: project.id,
-        path: file.path,
-        content: file.content,
-        binary_key: null,
-        version: 1,
-        updated_by: input.userId,
-        updated_at: nowIso(),
-      } as AnyRow);
-      await this.insert<ProjectFileVersionRow>("project_file_versions", {
-        project_id: project.id,
-        project_file_id: saved.id,
-        path: saved.path,
-        content: saved.content,
-        version: 1,
-        created_by_ai: false,
-        prompt_message_id: null,
-        created_by: input.userId,
-      } as AnyRow);
-    }
-    if (!sourceFiles.some((f) => f.path === "routes.json")) {
-      await this.insert<ProjectFileRow>("project_files", {
-        project_id: project.id,
-        path: "site.json",
-        content: JSON.stringify({ framework: template.framework, template: template.slug, version: template.version }, null, 2),
-        binary_key: null,
-        version: 1,
-        updated_by: input.userId,
-        updated_at: nowIso(),
-      } as AnyRow);
-    }
-    await this.getOrCreateChatSession(project.id, input.orgId, input.userId);
-    await this.syncProjectUsage(input.orgId);
-    await this.writeUsage({
-      org_id: input.orgId,
-      user_id: input.userId,
-      event_type: "project.created",
-      metadata: { projectId: project.id, templateId: template.id },
-    });
-    await this.writeAudit({
-      org_id: input.orgId,
-      actor_user_id: input.userId,
-      action: "project.created",
-      resource_type: "project",
-      resource_id: project.id,
-      metadata: { template: template.slug, name: project.name },
-    });
+    const now = nowIso();
+    await Promise.all(
+      sourceFiles.map(async (file) => {
+        const saved = await this.insert<ProjectFileRow>("project_files", {
+          project_id: project.id,
+          path: file.path,
+          content: file.content,
+          binary_key: null,
+          version: 1,
+          updated_by: input.userId,
+          updated_at: now,
+        } as AnyRow);
+        await this.insert<ProjectFileVersionRow>("project_file_versions", {
+          project_id: project.id,
+          project_file_id: saved.id,
+          path: saved.path,
+          content: saved.content,
+          version: 1,
+          created_by_ai: false,
+          prompt_message_id: null,
+          created_by: input.userId,
+        } as AnyRow);
+      }),
+    );
+    await Promise.all([
+      !sourceFiles.some((f) => f.path === "routes.json")
+        ? this.insert<ProjectFileRow>("project_files", {
+            project_id: project.id,
+            path: "site.json",
+            content: JSON.stringify({ framework: template.framework, template: template.slug, version: template.version }, null, 2),
+            binary_key: null,
+            version: 1,
+            updated_by: input.userId,
+            updated_at: now,
+          } as AnyRow)
+        : Promise.resolve(),
+      this.getOrCreateChatSession(project.id, input.orgId, input.userId),
+      this.syncProjectUsage(input.orgId),
+      this.writeUsage({
+        org_id: input.orgId,
+        user_id: input.userId,
+        event_type: "project.created",
+        metadata: { projectId: project.id, templateId: template.id },
+      }),
+      this.writeAudit({
+        org_id: input.orgId,
+        actor_user_id: input.userId,
+        action: "project.created",
+        resource_type: "project",
+        resource_id: project.id,
+        metadata: { template: template.slug, name: project.name },
+      }),
+    ]);
     return project;
   }
 

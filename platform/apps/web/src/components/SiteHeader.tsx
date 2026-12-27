@@ -155,6 +155,19 @@ export function SiteHeader({
           </Link>
         </div>
 
+        {clerkEnabled && !user.isDemo ? (
+          <div className="nav-pill-group" style={{ gap: 8, padding: "0 10px" }}>
+            <UserButton />
+            <Link href="/dashboard" className="nav-pill-link active" style={{ height: 32, padding: "0 10px", fontSize: 13 }}>
+              Signed in
+            </Link>
+          </div>
+        ) : clerkEnabled ? (
+          <Link href="/sign-in" className="nav-pill-group nav-pill-link" style={{ padding: "0 14px" }}>
+            Sign in
+          </Link>
+        ) : null}
+
         <button type="button" className="icon-btn nav-menu-btn" aria-label={open ? "Close menu" : "Open menu"} onClick={() => setOpen((v) => !v)}>
           {open ? <X size={20} /> : <Menu size={20} />}
         </button>

@@ -77,12 +77,12 @@ Rules:
 
 export function buildMessages(input: { config: AiModelConfigRow; prompt: string; files: FileLike[]; history?: ChatTurn[] }) {
   const system = `${BASE_SYSTEM_PROMPT}${input.config.system_prompt ? `\n\nADMIN INSTRUCTIONS:\n${input.config.system_prompt}` : ""}`;
-  const budget = Math.max(6000, Math.min(120_000, input.config.max_tokens_per_run * 3));
+  const budget = Math.max(6000, Math.min(2_000_000, input.config.max_tokens_per_run * 4));
   const rawFiles = input.files
-    .map((f) => `--- FILE: ${f.path} ---\n${f.content.slice(0, 45_000)}`)
+    .map((f) => `--- FILE: ${f.path} ---\n${f.content.slice(0, 600_000)}`)
     .join("\n\n")
-    .slice(0, Math.min(budget, 70_000));
-  const fileBlocks = wrapUntrusted("CURRENT PROJECT FILES", rawFiles, 70_000);
+    .slice(0, Math.min(budget, 1_500_000));
+  const fileBlocks = wrapUntrusted("CURRENT PROJECT FILES", rawFiles, 1_500_000);
   const rawHistory = (input.history ?? [])
     .slice(-8)
     .map((t) => `${t.role.toUpperCase()}: ${t.content}`)
