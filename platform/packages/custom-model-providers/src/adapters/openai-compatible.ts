@@ -64,6 +64,60 @@ const CUSTOM_PROVIDER_ENV_ALLOWLIST = new Set([
   "OLLAMA_API_KEY",
 ]);
 
+const CUSTOM_API_KEY_PATTERN = /^[A-Z][A-Z0-9_]{1,62}_API_KEY$/;
+const FORBIDDEN_ENV_PREFIXES = [
+  "SUPABASE_",
+  "CLERK_",
+  "RAZORPAY_",
+  "STRIPE_",
+  "CLOUDFLARE_",
+  "GITHUB_",
+  "VERCEL_",
+  "DAYTONA_",
+  "E2B_",
+  "MODAL_",
+  "NAMECHEAP_",
+  "PORKBUN_",
+  "UPSTASH_",
+  "RESEND_",
+  "SENTRY_",
+  "CONNECTOR_",
+  "AGENT_",
+  "PREVIEW_",
+  "MCP_",
+  "CRON_",
+  "SECURITY_",
+  "ADMIN_",
+  "PLATFORM_",
+  "AWS_",
+  "GOOGLE_CLOUD_",
+  "FIREBASE_",
+  "TWILIO_",
+  "BILLING_",
+  "TRANSACTIONAL_",
+  "ACME_",
+  "GVISOR_",
+  "REDIS_",
+  "WORKER_",
+  "LOAD_BALANCER_",
+  "DATABASE_",
+  "POSTGRES_",
+  "NEXT_PUBLIC_",
+];
+
+/**
+ * Allows built-in LLM provider env vars and custom `*_API_KEY` env var names
+ * while blocking non-LLM infrastructure credentials from ever being bound to a
+ * model provider endpoint.
+ */
+export function isAllowedProviderEnvVarName(name: string): boolean {
+  const trimmed = String(name ?? "").trim();
+  if (!trimmed) return false;
+  if (CUSTOM_PROVIDER_ENV_ALLOWLIST.has(trimmed)) return true;
+  if (!CUSTOM_API_KEY_PATTERN.test(trimmed)) return false;
+  return !FORBIDDEN_ENV_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
 function stripBrackets(hostname: string): string {
   return hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
 }
@@ -218,7 +272,7 @@ export class OpenAICompatibleAdapter implements CustomProviderAdapter {
 
   constructor(config: CustomProviderConfig, deps: CustomProviderRuntimeDeps = {}) {
     this.providerKey = config.provider_key;
-    if (!CUSTOM_PROVIDER_ENV_ALLOWLIST.has(config.api_key_env_var)) {
+    if (!isAllowedProviderEnvVarName(config.api_key_env_var)) {
       throw new ProviderError("PROVIDER_ERROR", this.providerKey, "Unsupported provider API key environment variable.");
     }
     this.apiKeyEnvVar = config.api_key_env_var;

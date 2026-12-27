@@ -2,7 +2,8 @@ import { requirePlatformAdmin } from "@/lib/auth";
 import { z } from "zod";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
 import { requireSecurityPermission } from "@/features/security/guard";
-import { CUSTOM_PROVIDER_ENV_ALLOWLIST, createCustomProvider, listCustomProvidersAdmin } from "@/features/custom-providers/admin";
+import { isAllowedProviderEnvVarName } from "@getlayers/custom-model-providers";
+import { createCustomProvider, listCustomProvidersAdmin } from "@/features/custom-providers/admin";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +12,9 @@ const createSchema = z.object({
   displayName: z.string().trim().min(1).max(80),
   providerType: z.enum(["openai_compatible", "anthropic_compatible", "custom"]).optional(),
   baseUrl: z.string().trim().min(4).max(500),
-  apiKeyEnvVar: z.enum(CUSTOM_PROVIDER_ENV_ALLOWLIST),
+  apiKeyEnvVar: z.string().trim().refine(isAllowedProviderEnvVarName, {
+    message: "API key env var must be a supported provider variable or a custom *_API_KEY name (e.g. TOKENROUTER_API_KEY).",
+  }),
   defaultModelId: z.string().trim().max(160).nullable().optional(),
   modelsAvailable: z.array(z.string().trim().min(1).max(160)).max(200).optional(),
   capabilities: z.record(z.string(), z.unknown()).optional(),

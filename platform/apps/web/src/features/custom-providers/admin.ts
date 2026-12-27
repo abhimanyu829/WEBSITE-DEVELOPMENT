@@ -5,6 +5,7 @@ import {
   CUSTOM_PROVIDER_PLAN_KEYS,
   ProviderError,
   envPresence,
+  isAllowedProviderEnvVarName,
   isConfigured,
   listPlanPolicies,
   listProviderModels,
@@ -118,8 +119,13 @@ function assertEnvKeyAllowedForBaseUrl(envVar: string, baseUrl: string, provider
 
 function validateEnvVarName(value: string): string {
   const name = String(value ?? "").trim();
-  if (!(CUSTOM_PROVIDER_ENV_ALLOWLIST as readonly string[]).includes(name)) {
-    throw new AppError("VALIDATION_ERROR", "API key env var must be one of the supported provider credential variables.", 400, { allowed: CUSTOM_PROVIDER_ENV_ALLOWLIST });
+  if (!isAllowedProviderEnvVarName(name)) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "API key env var must be a supported provider credential variable or a custom *_API_KEY name (for example TOKENROUTER_API_KEY).",
+      400,
+      { allowed: CUSTOM_PROVIDER_ENV_ALLOWLIST },
+    );
   }
   return name;
 }

@@ -137,12 +137,34 @@ export function CustomProviderForm({ mode, initial }: { mode: "create" | "edit";
           </div>
           <div className="field">
             <label htmlFor="cp-env">API key env var name (never the key value)</label>
-            <input id="cp-env" className="input mono" value={form.apiKeyEnvVar} onChange={(e) => setForm({ ...form, apiKeyEnvVar: e.target.value.toUpperCase() })} placeholder="GROQ_API_KEY" required />
+            <input
+              id="cp-env"
+              className="input mono"
+              list="cp-env-suggestions"
+              value={form.apiKeyEnvVar}
+              onChange={(e) => setForm({ ...form, apiKeyEnvVar: e.target.value.toUpperCase() })}
+              placeholder="TOKENROUTER_API_KEY"
+              required
+            />
+            <datalist id="cp-env-suggestions">
+              <option value="OPENAI_API_KEY" />
+              <option value="ANTHROPIC_API_KEY" />
+              <option value="GOOGLE_AI_API_KEY" />
+              <option value="OPENROUTER_API_KEY" />
+              <option value="GROQ_API_KEY" />
+              <option value="TOGETHER_API_KEY" />
+              <option value="DEEPSEEK_API_KEY" />
+              <option value="XAI_API_KEY" />
+              <option value="FIREWORKS_API_KEY" />
+              <option value="PERPLEXITY_API_KEY" />
+              <option value="CEREBRAS_API_KEY" />
+              <option value="OLLAMA_API_KEY" />
+            </datalist>
             <span className="hint">
               {mode === "edit" ? (
                 form.envConfigured ? "✅ Configured (detected from .env). The secret value is never displayed." : "❌ Not set in .env. Add it to the server .env and restart/reload."
               ) : (
-                "The secret value is never stored in the database or shown here. Add it to .env on the server."
+                "Use any built-in name or custom *_API_KEY (e.g. TOKENROUTER_API_KEY). Add the secret to the server .env — never stored in the DB."
               )}
             </span>
           </div>
