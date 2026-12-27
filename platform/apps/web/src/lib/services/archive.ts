@@ -83,9 +83,25 @@ function assertTextFile(path: string, content: Uint8Array): string {
 }
 
 function finishFiles(files: { path: string; content: string }[], source: "zip" | "git"): IngestedTemplate {
-  const index = files.find((file) => file.path === "index.html");
-  if (!index) throw new AppError("VALIDATION_ERROR", "Template archive must contain index.html at its root.", 422);
-  const pkg = files.find((file) => file.path === "package.json");
+  let normalized = files;
+  let index = normalized.find((file) => file.path === "index.html");
+  // Handle single-wrapper folder archives (e.g. "forma-3/index.html") cleanly.
+  if (!index && normalized.length > 0) {
+    const firstSegments = new Set(normalized.map((file) => file.path.split("/")[0]).filter(Boolean));
+    if (firstSegments.size === 1) {
+      const prefix = `${[...firstSegments][0]}/`;
+      if (normalized.every((file) => file.path.startsWith(prefix))) {
+        const unwrapped = normalized.map((file) => ({ path: file.path.slice(prefix.length), content: file.content }));
+        const unwrappedIndex = unwrapped.find((file) => file.path === "index.html");
+        if (unwrappedIndex) {
+          normalized = unwrapped;
+          index = unwrappedIndex;
+        }
+      }
+    }
+  }
+  if (!index) throw new AppError("VALIDATION_ERROR", "Template archive must contain index.html at its root (or inside the selected folder).", 422);
+  const pkg = normalized.find((file) => file.path === "package.json");
   if (pkg) {
     try {
       const parsed = JSON.parse(pkg.content) as { name?: unknown };
@@ -94,7 +110,7 @@ function finishFiles(files: { path: string; content: string }[], source: "zip" |
       throw new AppError("VALIDATION_ERROR", `Invalid package.json in template: ${error instanceof Error ? error.message : "parse error"}`, 422);
     }
   }
-  return { files, indexHtml: index.content, source };
+  return { files: normalized, indexHtml: index.content, source };
 }
 
 /**
@@ -137,36 +153,48 @@ export function extractZipTemplate(base64: string): IngestedTemplate {
   return finishFiles(files, "zip");
 }
 
-function parseGitHubUrl(input: string): { owner: string; repo: string; branch?: string } {
+function parseGitHubUrl(input: string): {
+  owner: string;
+  repo: string;
+  kind: "repo" | "tree" | "blob";
+  branch?: string;
+  subpath?: string;
+} {
   let url: URL;
   try {
-    url = new URL(input);
+    url = new URL(input.trim());
   } catch {
     throw new AppError("VALIDATION_ERROR", "Enter a valid GitHub repository URL.", 400);
   }
   if (url.protocol !== "https:" || url.hostname !== "github.com") {
     throw new AppError("VALIDATION_ERROR", "Only https://github.com/{owner}/{repo} URLs are allowed.", 400);
   }
-  const parts = url.pathname.replace(/^\/+|\/+$/g, "").split("/");
+  const parts = url.pathname.replace(/^\/+|\/+$/g, "").split("/").map((p) => decodeURIComponent(p));
   if (parts.length < 2 || !/^[A-Za-z0-9_.-]+$/.test(parts[0] ?? "") || !/^[A-Za-z0-9_.-]+$/.test(parts[1] ?? "")) {
     throw new AppError("VALIDATION_ERROR", "GitHub URL must look like https://github.com/owner/repo.", 400);
   }
+  const owner = parts[0] as string;
   const repo = (parts[1] ?? "").replace(/\.git$/, "");
-  const branch = parts[2] === "tree" && parts[3] ? parts.slice(3).join("/") : undefined;
-  if (branch && (!/^[A-Za-z0-9._/-]+$/.test(branch) || branch.startsWith("-") || branch.includes(".."))) {
-    throw new AppError("VALIDATION_ERROR", "GitHub branch name contains unsafe characters.", 400);
+  const mode = parts[2];
+  if ((mode === "tree" || mode === "blob") && parts[3]) {
+    const branch = parts[3];
+    if (!/^[A-Za-z0-9._-]+$/.test(branch) || branch.startsWith("-") || branch.includes("..")) {
+      throw new AppError("VALIDATION_ERROR", "GitHub branch name contains unsafe characters.", 400);
+    }
+    const rawSubpath = parts.slice(4).join("/").replace(/^\/+|\/+$/g, "");
+    const subpath = rawSubpath ? validateProjectPath(rawSubpath) : undefined;
+    return { owner, repo, kind: mode, branch, ...(subpath ? { subpath } : {}) };
   }
-  return { owner: parts[0] as string, repo, ...(branch ? { branch } : {}) };
+  return { owner, repo, kind: "repo" };
 }
 
 /**
- * Shallow-clones a public GitHub repository into a temporary directory,
- * rejects symlinks/binary/oversized files and returns validated text files.
- * Git is invoked without prompts and with a timeout; the temp directory is
- * always removed.
+ * Shallow-clones a public GitHub repository (root, /tree/{branch}/{subdir}, or
+ * /blob/{branch}/{file.html}) into a temporary directory, rejects symlinks,
+ * binary and oversized files, and returns validated text files.
  */
 export async function ingestGitHubRepo(url: string): Promise<IngestedTemplate> {
-  const { owner, repo, branch } = parseGitHubUrl(url);
+  const { owner, repo, kind, branch, subpath } = parseGitHubUrl(url);
   const dir = await mkdtemp(join(tmpdir(), "getlayers-git-"));
   try {
     const args = [
@@ -198,6 +226,30 @@ export async function ingestGitHubRepo(url: string): Promise<IngestedTemplate> {
     } catch (error) {
       throw new AppError("PROVIDER_ERROR", `Could not clone repository: ${error instanceof Error ? error.message.split("\n")[0] : "git failed"}`, 422);
     }
+
+    // Direct single HTML file import: /blob/{branch}/{path/to/file.html}
+    if (kind === "blob" && subpath) {
+      const targetFile = join(dir, subpath);
+      const info = await lstat(targetFile).catch(() => null);
+      if (!info || info.isSymbolicLink() || !info.isFile()) {
+        throw new AppError("VALIDATION_ERROR", `File "${subpath}" was not found in branch "${branch ?? "default"}".`, 422);
+      }
+      if (!/\.html?$/i.test(subpath)) {
+        throw new AppError("VALIDATION_ERROR", "Direct GitHub file URLs must point to an .html file.", 400);
+      }
+      if (info.size > ARCHIVE_LIMITS.maxFileBytes) {
+        throw new AppError("VALIDATION_ERROR", `File "${subpath}" exceeds the 2 MB limit.`, 400);
+      }
+      const html = assertTextFile("index.html", await readFile(targetFile));
+      return { files: [{ path: "index.html", content: html }], indexHtml: html, source: "git" };
+    }
+
+    const walkRoot = subpath ? join(dir, subpath) : dir;
+    const rootInfo = await lstat(walkRoot).catch(() => null);
+    if (!rootInfo || rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
+      throw new AppError("VALIDATION_ERROR", `Folder "${subpath ?? "/"}" was not found in branch "${branch ?? "default"}".`, 422);
+    }
+
     const files: { path: string; content: string }[] = [];
     let total = 0;
     const walk = async (current: string): Promise<void> => {
@@ -212,13 +264,13 @@ export async function ingestGitHubRepo(url: string): Promise<IngestedTemplate> {
         }
         if (!info.isFile()) continue;
         if (files.length >= ARCHIVE_LIMITS.maxFiles) throw new AppError("VALIDATION_ERROR", `Repository contains more than ${ARCHIVE_LIMITS.maxFiles} files.`, 400);
-        const path = validateArchiveEntry({ path: relative(dir, full).replace(/\\/g, "/"), size: info.size });
+        const path = validateArchiveEntry({ path: relative(walkRoot, full).replace(/\\/g, "/"), size: info.size });
         total += info.size;
         if (total > ARCHIVE_LIMITS.maxTotalBytes) throw new AppError("VALIDATION_ERROR", "Repository exceeds the 15 MB source limit.", 400);
         files.push({ path, content: assertTextFile(path, await readFile(full)) });
       }
     };
-    await walk(dir);
+    await walk(walkRoot);
     return finishFiles(files, "git");
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
