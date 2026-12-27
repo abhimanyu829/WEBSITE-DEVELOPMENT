@@ -7,6 +7,9 @@ import { requestContext, logEvent } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
 
+// 5 MB ZIP expands to ~6.7 MB in base64 JSON; keep room for metadata while bounding memory.
+const TEMPLATE_UPLOAD_MAX_BYTES = 8 * 1024 * 1024;
+
 export async function GET(request: Request) {
   try {
     const store = getStore();
@@ -26,7 +29,7 @@ export async function POST(request: Request) {
   const { requestId, ip } = requestContext(request);
   try {
     const auth = await requirePlatformAdmin();
-    const input = await readJson(request, templateCreateSchema);
+    const input = await readJson(request, templateCreateSchema, TEMPLATE_UPLOAD_MAX_BYTES);
     const { template, log } = await createVerifiedTemplate(input, auth);
     logEvent("info", "template.created", { requestId, orgId: auth.orgId, userId: auth.userId, templateId: template.id, ip });
     return jsonOk({ template, buildLog: log }, 201);
