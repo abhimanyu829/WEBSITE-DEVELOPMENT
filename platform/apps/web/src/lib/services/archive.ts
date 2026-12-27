@@ -77,6 +77,12 @@ export function findSymlinkEntries(bytes: Uint8Array): string[] {
   return found;
 }
 
+const ALLOWED_STATIC_BINARY_RE = /\.(woff2?|ttf|otf|eot|png|jpe?g|webp|gif|avif|ico|mp4|webm|mp3|wav|ogg)$/i;
+
+function isAllowedStaticBinary(path: string): boolean {
+  return ALLOWED_STATIC_BINARY_RE.test(path);
+}
+
 function assertTextFile(path: string, content: Uint8Array): string {
   if (content.includes(0)) throw new AppError("VALIDATION_ERROR", `Binary file "${path}" is not supported in templates. Inline images as data URIs instead.`, 400);
   return new TextDecoder("utf-8", { fatal: false }).decode(content);
@@ -147,6 +153,7 @@ export function extractZipTemplate(base64: string): IngestedTemplate {
     seen.add(path);
     total += content.byteLength;
     if (total > ARCHIVE_LIMITS.maxTotalBytes) throw new AppError("VALIDATION_ERROR", "Archive expands beyond the 15 MB uncompressed limit.", 400);
+    if (content.includes(0) && isAllowedStaticBinary(path)) continue;
     files.push({ path, content: assertTextFile(path, content) });
   }
   if (files.length === 0) throw new AppError("VALIDATION_ERROR", "ZIP archive contains no files.", 400);
@@ -267,7 +274,9 @@ export async function ingestGitHubRepo(url: string): Promise<IngestedTemplate> {
         const path = validateArchiveEntry({ path: relative(walkRoot, full).replace(/\\/g, "/"), size: info.size });
         total += info.size;
         if (total > ARCHIVE_LIMITS.maxTotalBytes) throw new AppError("VALIDATION_ERROR", "Repository exceeds the 15 MB source limit.", 400);
-        files.push({ path, content: assertTextFile(path, await readFile(full)) });
+        const bytes = await readFile(full);
+        if (bytes.includes(0) && isAllowedStaticBinary(path)) continue;
+        files.push({ path, content: assertTextFile(path, bytes) });
       }
     };
     await walk(walkRoot);
