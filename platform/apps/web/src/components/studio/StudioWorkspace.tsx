@@ -896,7 +896,7 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
               <iframe
                 key={`${previewKey}-${device}`}
                 title="Project preview"
-                {...(previewUrl ? { src: previewUrl } : { srcDoc: fallbackPreviewHtml })}
+                {...(previewUrl ? { src: `${previewUrl}${previewUrl.includes("?") ? "&" : "?"}v=${previewKey}` } : { srcDoc: fallbackPreviewHtml })}
                 sandbox="allow-scripts allow-forms allow-popups allow-modals"
               />
             </div>

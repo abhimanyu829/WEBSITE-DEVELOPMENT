@@ -94,8 +94,19 @@ const COLOR_NAMES: Record<string, string> = {
 };
 
 export function parseColorIntent(promptRaw: string): ColorIntent | null {
-  const prompt = promptRaw.toLowerCase();
+  const prompt = promptRaw.toLowerCase().trim();
+  // Never hijack full page-building / multi-section specs just because they mention "color", "light", or "dark".
+  if (
+    prompt.length > 220 ||
+    /\b(build|create|generate|add|make)\s+(?:a\s+|this\s+|the\s+|new\s+)?(?:page|route|section|curriculum|overview|module)\b/.test(prompt) ||
+    /\b(hero section|curriculum|modules?|why this field|footer navigation|cta banner)\b/.test(prompt)
+  ) {
+    return null;
+  }
   if (!/\b(color|colour|background|white|black|dark|light|theme|#[0-9a-f]{3,6})\b/.test(prompt)) return null;
+  if (!/\b(background|bg|canvas|theme|#[0-9a-f]{3,6})\b/.test(prompt) && !/\b(change|set|make|switch|turn|update)\b.{0,40}\b(color|colour|dark|light|black|white)\b/.test(prompt)) {
+    return null;
+  }
   const hexMatch = /#[0-9a-f]{3}(?:[0-9a-f]{3})?\b/i.exec(promptRaw);
   const whiteIdx = prompt.search(/\bwhite\b/);
   const blackIdx = prompt.search(/\bblack\b/);
@@ -354,7 +365,7 @@ function buildOverrideStyle(targetHex: string): string {
   const ink = dark ? "#f5f5f5" : "#111111";
   return `<style id="studio-theme-overrides">
 :root{--bg:${targetHex} !important;--background:${targetHex} !important;--ink:${ink} !important;}
-html,body,main,section,header,footer,article,.card,.product,.panel,.section,.page,[data-section]{background-color:${targetHex} !important;}
+html,body,main,section,header,footer,article,#main,#__next,body>div,.card,.product,.panel,.section,.page,[data-section]{background:${targetHex} !important;background-color:${targetHex} !important;}
 html,body{color:${ink} !important;}
 </style>`;
 }
