@@ -29,6 +29,7 @@ import {
   type StudioWorkspaceStore,
 } from "@getlayers/studio-workspace";
 import { logEvent } from "@/lib/logger";
+import { effectiveSandboxLifecycle } from "@/features/editor-platform/sandbox";
 
 export type { SandboxProviderLike } from "@getlayers/studio-workspace";
 export function studioAutoRecoveryEnabled(): boolean {
@@ -74,14 +75,18 @@ export async function provisionProjectWorkspace(input: {
   await requireProjectInOrg(input.projectId, input.orgId);
   const storeRef = input.store ?? workspaceStore();
   const files = (input.files ?? (await canonicalProjectFiles(input.projectId, input.orgId))).filter((file) => !isSensitivePath(file.path));
+  const lifecycle = effectiveSandboxLifecycle({
+    ...(input.ttlSeconds !== undefined ? { ttlSeconds: input.ttlSeconds } : {}),
+    timeoutMs: input.timeoutMs ?? 15_000,
+  });
   return ensureSandboxBinding({
     store: storeRef,
     provider: input.provider ?? workspaceProvider(),
     projectId: input.projectId,
     orgId: input.orgId,
     canonicalFiles: files,
-    ...(input.ttlSeconds !== undefined ? { ttlSeconds: input.ttlSeconds } : {}),
-    ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : { timeoutMs: 15_000 }),
+    ttlSeconds: lifecycle.ttlSeconds,
+    timeoutMs: lifecycle.timeoutMs,
   });
 }
 

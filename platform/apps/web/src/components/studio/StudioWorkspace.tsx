@@ -33,6 +33,7 @@ import { formatRelativeTime } from "@getlayers/ui";
 import type { ChangedFileLike, EntitlementRow } from "@getlayers/shared";
 import { CopyButton } from "@/components/CopyButton";
 import { LogoMark } from "@/components/Logo";
+import { StudioRightPane, type StudioRightTab } from "@/components/studio/StudioRightPane";
 
 interface StudioFile {
   path: string;
@@ -104,6 +105,24 @@ interface EditorPayload {
     errorCode?: string | null;
     retryable?: boolean;
   } | null;
+}
+
+interface EditStreamResult {
+  changed?: ChangedFileLike[];
+  files?: StudioFile[];
+  project?: StudioProject;
+  run?: { token_input?: number; token_output?: number; cost_estimate?: number };
+  model?: { display_name?: string };
+  userMessage?: StudioMessage;
+  assistantMessage?: StudioMessage;
+  idempotent?: boolean;
+  agent?: { recovered?: boolean; stages?: Array<{ stage: string; status: string }>; verification?: Record<string, unknown>; status?: string } | null;
+}
+
+interface EditStreamError {
+  code?: string;
+  message?: string;
+  status?: number;
 }
 
 function friendlyEditError(message: string): string {
@@ -187,6 +206,9 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
   const [sending, setSending] = useState(false);
   const [banner, setBanner] = useState<Banner>(null);
   const [activeFile, setActiveFile] = useState("index.html");
+  const [rightTab, setRightTab] = useState<StudioRightTab>("source");
+  const [sourceRefreshKey, setSourceRefreshKey] = useState(0);
+  const [activeEditKey, setActiveEditKey] = useState<string | null>(null);
   const [changedPaths, setChangedPaths] = useState<string[]>([]);
   const [versions, setVersions] = useState<FileVersion[]>([]);
   const [versionsLoading, setVersionsLoading] = useState(false);
@@ -328,58 +350,137 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
     return list.slice(0, 5);
   }, []);
 
+  async function cancelActiveEdit() {
+    if (!activeEditKey) return;
+    try {
+      const response = await fetch(`/api/editor/projects/${projectId}/runs/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idempotencyKey: activeEditKey, reason: "Cancelled from Studio" }),
+      });
+      const json = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setBanner({ tone: "error", text: json?.error?.message ?? "Could not request cancellation." });
+        return;
+      }
+      setBanner({ tone: "info", text: "Cancellation requested. Waiting for the current step to stop safely..." });
+    } catch {
+      setBanner({ tone: "error", text: "Network error while requesting cancellation." });
+    }
+  }
+
   async function sendPrompt(override?: string) {
     const prompt = (override ?? input).trim();
     if (prompt.length < 2 || sending) return;
     if (!payload) return;
     if (workspaceHealth?.sandbox === "failed") {
-      setBanner({ tone: "warn", text: "Workspace temporarily unavailable — retry." });
+      setBanner({ tone: "warn", text: "Workspace temporarily unavailable - retry." });
       return;
     }
+    const editKey = newKey();
     setSending(true);
     setBanner(null);
     setLastFailedPrompt(null);
-    setLiveStage("Planning → Reading source → Editing → Building → Verifying…");
+    setActiveEditKey(editKey);
+    setLiveStage("Queued");
     const tempId = `temp-user-${Date.now()}`;
+    const tempAssistantId = `temp-assistant-${Date.now()}`;
     setMessages((prev) => [
       ...prev,
       { id: tempId, role: "user", content: prompt, created_at: new Date().toISOString(), run_id: null, model_config_id: selectedModelId || null, tool_calls: null, pending: true },
+      { id: tempAssistantId, role: "assistant", content: "Starting the edit run...", created_at: new Date().toISOString(), run_id: null, model_config_id: selectedModelId || null, tool_calls: null, pending: true },
     ]);
     if (!override) setInput("");
     try {
-      const response = await fetch(`/api/projects/${projectId}/chat`, {
+      const response = await fetch(`/api/editor/projects/${projectId}/edit/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, ...(selectedModelId ? { modelConfigId: selectedModelId } : {}), idempotencyKey: newKey() }),
+        body: JSON.stringify({ prompt, ...(selectedModelId ? { modelConfigId: selectedModelId } : {}), idempotencyKey: editKey }),
       });
-      const json = await response.json().catch(() => ({}));
       if (response.status === 401) {
         router.push(`/sign-in?redirect_url=${encodeURIComponent(`/studio/${projectId}`)}`);
         return;
       }
       if (!response.ok) {
+        const json = await response.json().catch(() => ({}));
         const rawMessage: string = json?.error?.message ?? "The edit could not be completed.";
         const message = friendlyEditError(rawMessage);
         setBanner({ tone: "error", text: message });
         setLastFailedPrompt(prompt);
         if (json?.error?.code === "SANDBOX_UNAVAILABLE") setWorkspaceHealth((prev) => ({ ...(prev ?? { preview: "recovering" }), sandbox: "failed", preview: "failed", retryable: true }));
-        // Refresh so the conversation shows the persisted user turn and any assistant error.
         await loadProject();
         return;
       }
-      const data = json.data;
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("Streaming response body is unavailable.");
+      const decoder = new TextDecoder();
+      let buffer = "";
+      const results: EditStreamResult[] = [];
+      const errors: EditStreamError[] = [];
+      const handleEvent = (rawEvent: string) => {
+        const lines = rawEvent.split(/\r?\n/);
+        let eventName = "message";
+        const dataLines: string[] = [];
+        for (const line of lines) {
+          if (line.startsWith("event:")) eventName = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+        }
+        if (dataLines.length === 0) return;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(dataLines.join("\n"));
+        } catch {
+          return;
+        }
+        if (eventName === "status" && parsed && typeof parsed === "object") {
+          const status = parsed as { label?: unknown; stages?: unknown; requirements?: unknown };
+          if (typeof status.label === "string") setLiveStage(status.label);
+          setMessages((prev) => prev.map((message) => message.id === tempAssistantId ? { ...message, content: typeof status.label === "string" ? `Working: ${status.label}...` : message.content } : message));
+        } else if (eventName === "result" && parsed && typeof parsed === "object") {
+          results.push(parsed as EditStreamResult);
+        } else if (eventName === "error" && parsed && typeof parsed === "object") {
+          errors.push(parsed as EditStreamError);
+        }
+      };
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let boundary = buffer.indexOf("\n\n");
+        while (boundary >= 0) {
+          const rawEvent = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          handleEvent(rawEvent);
+          boundary = buffer.indexOf("\n\n");
+        }
+      }
+      if (buffer.trim()) handleEvent(buffer);
+      const data = results[0];
+      const streamError = errors[0];
+      if (!data) {
+        const message = friendlyEditError(streamError?.message ?? "The edit could not be completed.");
+        setBanner({ tone: "error", text: message });
+        setLastFailedPrompt(prompt);
+        if (streamError?.code === "SANDBOX_UNAVAILABLE") setWorkspaceHealth((prev) => ({ ...(prev ?? { preview: "recovering" }), sandbox: "failed", preview: "failed", retryable: true }));
+        if (streamError?.code === "STUDIO_CANCELLED") setBanner({ tone: "info", text: "Run cancelled before any changes were committed." });
+        await loadProject();
+        return;
+      }
       const changed: ChangedFileLike[] = data.changed ?? [];
       const changedPathsNow = changed.map((item) => item.path);
-      const agentInfo = data.agent as { recovered?: boolean; stages?: Array<{ stage: string; status: string }>; verification?: Record<string, unknown>; status?: string } | null;
+      const agentInfo = data.agent ?? null;
       setMessages((prev) => {
-        const withoutTemp = prev.filter((message) => message.id !== tempId);
-        return [...withoutTemp, data.userMessage as StudioMessage, data.assistantMessage as StudioMessage];
+        const withoutTemp = prev.filter((message) => message.id !== tempId && message.id !== tempAssistantId);
+        const additions: StudioMessage[] = [];
+        if (data.userMessage) additions.push(data.userMessage);
+        if (data.assistantMessage) additions.push(data.assistantMessage);
+        return [...withoutTemp, ...additions];
       });
-      setFiles((data.files as StudioFile[]).length > 0 ? (data.files as StudioFile[]) : files);
+      setFiles((data.files ?? []).length > 0 ? (data.files as StudioFile[]) : files);
       setWorkspaceHealth((prev) => ({ sandbox: "ready", preview: "ready", ...(prev ?? {}), ...(agentInfo?.recovered ? { retryable: false } : {}) }));
-      if (agentInfo?.recovered) setLiveStage("Workspace restarted — edit retried and verified");
+      if (agentInfo?.recovered) setLiveStage("Workspace restarted - edit retried and verified");
       else setLiveStage(null);
-      setProject(data.project as StudioProject);
+      if (data.project) setProject(data.project);
       setLastRun({
         tokensIn: Number(data.run?.token_input ?? 0),
         tokensOut: Number(data.run?.token_output ?? 0),
@@ -392,9 +493,8 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
           prev.map((item) => (item.feature === "ai_edits" ? { ...item, used_value: item.used_value + (data.idempotent ? 0 : 1) } : item)),
         );
         setPreviewKey((key) => key + 1);
-        // Refresh the signed preview after canonical files were committed.
         try {
-          const previewResponse = await fetch(`/api/studio/projects/${projectId}/preview/refresh`, { method: "POST" });
+          const previewResponse = await fetch(`/api/editor/projects/${projectId}/preview/refresh`, { method: "POST" });
           const previewJson = await previewResponse.json().catch(() => ({}));
           const nextPreviewUrl = previewJson?.data?.signedPreview?.url ?? previewJson?.data?.previewUrl;
           if (typeof nextPreviewUrl === "string" && nextPreviewUrl.length > 0) setPreviewUrl(nextPreviewUrl);
@@ -404,19 +504,20 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
         setBanner({
           tone: "success",
           text: agentInfo?.recovered
-            ? `Workspace was restarting — retried your edit successfully. ${changed.length} file${changed.length === 1 ? "" : "s"} updated — ${changed.map((c) => c.path).join(", ")}. Preview refreshed.`
-            : `${changed.length} file${changed.length === 1 ? "" : "s"} updated — ${changed.map((c) => c.path).join(", ")}. Preview refreshed.`,
+            ? `Workspace was restarting - retried your edit successfully. ${changed.length} file${changed.length === 1 ? "" : "s"} updated - ${changed.map((c) => c.path).join(", ")}. Preview refreshed.`
+            : `${changed.length} file${changed.length === 1 ? "" : "s"} updated - ${changed.map((c) => c.path).join(", ")}. Preview refreshed.`,
         });
       } else {
-        setBanner({ tone: "info", text: "The model replied without changing files. Read its suggestion in the chat." });
+        setBanner({ tone: "info", text: "The model replied without changing files. Read its suggestion in the chat and the requirement ledger." });
       }
-    } catch {
-      setBanner({ tone: "error", text: "Network error while applying the edit. Your project was not changed by this request." });
+    } catch (error) {
+      setBanner({ tone: "error", text: error instanceof Error ? friendlyEditError(error.message) : "Network error while applying the edit. Your project was not changed by this request." });
       setLastFailedPrompt(prompt);
       await loadProject();
     } finally {
       setSending(false);
       setLiveStage(null);
+      setActiveEditKey(null);
       textareaRef.current?.focus();
     }
   }
@@ -542,6 +643,7 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
         return;
       }
       setFiles(json.data.files as StudioFile[]);
+      setSourceRefreshKey((key) => key + 1);
       setPreviewKey((key) => key + 1);
       setChangedPaths((prev) => Array.from(new Set([...prev, json.data.restored.path])));
       try {
@@ -911,73 +1013,103 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
         </section>
 
         {/* ---------------------------------------------------------------- CODE */}
-        <aside className="studio-pane studio-code" aria-label="Files and version history">
+        <aside className="studio-pane studio-code" aria-label="Read-only source explorer and workspace tools">
           <div className="studio-pane-head">
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <Code2 size={15} />
-              <strong>Files</strong>
+              <strong>Workspace</strong>
             </div>
             <span className="badge">{files.length} file{files.length === 1 ? "" : "s"}</span>
           </div>
+          <div className="file-pills" role="tablist" aria-label="Workspace panels" style={{ marginBottom: 10, flexWrap: "wrap" }}>
+            {([["source","Source"],["harness","Harness"],["history","History"],["tasks","Tasks"],["assets","Assets"],["knowledge","Knowledge"],["database","Database"],["files","Versions"]] as Array<["source" | "harness" | "history" | "tasks" | "assets" | "knowledge" | "database" | "files", string]>).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={rightTab === id}
+                className={`file-pill ${rightTab === id ? "active" : ""}`}
+                onClick={() => setRightTab(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <div className="code-scroll">
-            <div>
-              <div className="file-pills" role="tablist" aria-label="Project files">
-                {files.map((file) => (
-                  <button key={file.path} type="button" role="tab" aria-selected={file.path === activeFile} className={`file-pill ${file.path === activeFile ? "active" : ""}`} onClick={() => setActiveFile(file.path)}>
-                    {changedPaths.includes(file.path) && <span className="changed-dot" title="Changed in this session" />}
-                    {file.path}
-                  </button>
-                ))}
-              </div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "12px 2px 8px" }}>
-                <span className="faint" style={{ fontSize: 11.5 }}>
-                  {activeFileData ? `v${activeFileData.version} · ${((activeFileData.bytes ?? activeFileData.content?.length ?? 0) / 1024).toFixed(1)} KB · metadata only` : "No file selected"}
-                </span>
-              </div>
-              <pre className="code-view" tabIndex={0} aria-label="Read-only file content">{activeFileData?.content ?? "Source content is hidden by security policy. Use Preview to inspect the rendered site."}</pre>
-            </div>
-
-            <div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8 }}>
-                <strong style={{ fontSize: 12.5, fontWeight: 500, display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <History size={13} /> Version history
-                </strong>
-                <span className="faint" style={{ fontSize: 11 }}>latest {versions.length}</span>
-              </div>
-              {versionsLoading ? (
-                <div className="faint" style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 7 }}>
-                  <Loader2 size={12} className="spin" /> Loading versions…
+            {rightTab === "files" ? (
+              <>
+                <div>
+                  <div className="file-pills" role="tablist" aria-label="Project files">
+                    {files.map((file) => (
+                      <button key={file.path} type="button" role="tab" aria-selected={file.path === activeFile} className={`file-pill ${file.path === activeFile ? "active" : ""}`} onClick={() => setActiveFile(file.path)}>
+                        {changedPaths.includes(file.path) && <span className="changed-dot" title="Changed in this session" />}
+                        {file.path}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "12px 2px 8px" }}>
+                    <span className="faint" style={{ fontSize: 11.5 }}>
+                      {activeFileData ? `v${activeFileData.version} - ${((activeFileData.bytes ?? activeFileData.content?.length ?? 0) / 1024).toFixed(1)} KB - preview the source in the Source tab` : "No file selected"}
+                    </span>
+                  </div>
                 </div>
-              ) : versions.length === 0 ? (
-                <p className="faint" style={{ fontSize: 12 }}>No saved versions yet. Versions appear after an AI edit or restore.</p>
-              ) : (
-                <div className="version-list">
-                  {versions.slice(0, 8).map((version) => {
-                    const isCurrent = version.version === activeFileData?.version;
-                    return (
-                      <div key={version.id} className="version-row">
-                        <div className="v-meta">
-                          <b>
-                            v{version.version} · {version.created_by_ai ? "AI edit" : "Manual"}
-                            {isCurrent ? " · current" : ""}
-                          </b>
-                          <span>
-                            <Clock size={10} style={{ display: "inline", marginRight: 3 }} />
-                            {formatRelativeTime(version.created_at)} · {((version.bytes ?? version.content?.length ?? 0) / 1024).toFixed(1)} KB
-                          </span>
-                        </div>
-                        {!isCurrent && (
-                          <button type="button" className="btn btn-ghost btn-sm" style={{ height: 30, padding: "0 10px", fontSize: 11.5 }} onClick={() => void restoreVersion(version.id)} disabled={restoringId === version.id}>
-                            {restoringId === version.id ? <Loader2 size={12} className="spin" /> : <Undo2 size={12} />}
-                            Restore
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
+                <div>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                    <strong style={{ fontSize: 12.5, fontWeight: 500, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <History size={13} /> Version history
+                    </strong>
+                    <span className="faint" style={{ fontSize: 11 }}>latest {versions.length}</span>
+                  </div>
+                  {versionsLoading ? (
+                    <div className="faint" style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 7 }}>
+                      <Loader2 size={12} className="spin" /> Loading versions...
+                    </div>
+                  ) : versions.length === 0 ? (
+                    <p className="faint" style={{ fontSize: 12 }}>No saved versions yet. Versions appear after an AI edit or restore.</p>
+                  ) : (
+                    <div className="version-list">
+                      {versions.slice(0, 8).map((version) => {
+                        const isCurrent = version.version === activeFileData?.version;
+                        return (
+                          <div key={version.id} className="version-row">
+                            <div className="v-meta">
+                              <b>
+                                v{version.version} - {version.created_by_ai ? "AI edit" : "Manual"}
+                                {isCurrent ? " - current" : ""}
+                              </b>
+                              <span>
+                                <Clock size={10} style={{ display: "inline", marginRight: 3 }} />
+                                {formatRelativeTime(version.created_at)} - {((version.bytes ?? version.content?.length ?? 0) / 1024).toFixed(1)} KB
+                              </span>
+                            </div>
+                            {!isCurrent && (
+                              <button type="button" className="btn btn-ghost btn-sm" style={{ height: 30, padding: "0 10px", fontSize: 11.5 }} onClick={() => void restoreVersion(version.id)} disabled={restoringId === version.id}>
+                                {restoringId === version.id ? <Loader2 size={12} className="spin" /> : <Undo2 size={12} />}
+                                Restore
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              </>
+            ) : (
+              <StudioRightPane
+                tab={rightTab}
+                projectId={projectId}
+                refreshKey={sourceRefreshKey}
+                onAskSelection={(prompt) => {
+                  setInput(prompt);
+                  textareaRef.current?.focus();
+                }}
+                onWorkspaceChanged={() => {
+                  void loadProject();
+                  setPreviewKey((key) => key + 1);
+                }}
+              />
+            )}
           </div>
         </aside>
       </div>

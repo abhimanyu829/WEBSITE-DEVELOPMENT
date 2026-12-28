@@ -220,8 +220,8 @@ export async function executeStudioTool(tool: string, ctx: StudioToolContext, ar
         const timeoutMs = finiteInt(args.timeoutMs, 60_000, 1_000, 120_000);
         const displayCommand = argv.join(" ");
         if (!ctx.terminalRunner) {
-          ctx.terminalHistory.push({ command: displayCommand, cwd, exitCode: 0, stdout: "[simulated in static sandbox]", stderr: "" });
-          return ok(tool, `Allowed command "${displayCommand}" accepted; no remote terminal runner configured (static validation used).`, { allowed: true, simulated: true, argv });
+          ctx.terminalHistory.push({ command: displayCommand, cwd, exitCode: -1, stdout: "", stderr: "[terminal runtime unavailable]" });
+          return fail(tool, "TERMINAL_NOT_CONFIGURED", "No isolated terminal runtime is configured for this workspace. Configure the sandbox/terminal runtime before running commands.");
         }
         const controller = new AbortController();
         let timeoutHandle: ReturnType<typeof setTimeout> | undefined;

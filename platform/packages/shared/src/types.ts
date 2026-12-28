@@ -104,6 +104,14 @@ export interface TemplateFileRow extends BaseRow {
   content: string;
 }
 
+export interface TemplateVersionRow extends BaseRow {
+  template_id: string;
+  version: number;
+  snapshot: JsonObject;
+  build_status: TemplateBuildStatus;
+  created_by: string | null;
+}
+
 export interface ProjectRow extends BaseRow {
   org_id: string;
   template_id: string | null;
@@ -116,6 +124,8 @@ export interface ProjectRow extends BaseRow {
   current_deployment_id: string | null;
   sandbox_id: string | null;
   created_by: string | null;
+  source_template_version?: number | null;
+  source_template_hash?: string | null;
   last_activity_at: string;
   updated_at: string;
   archived_at: string | null;

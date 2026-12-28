@@ -73,6 +73,7 @@ export function resetStoreCache(): void {
 export * from "./base-store";
 export * from "./seed";
 export * from "./feature-policy";
+export * from "./template-snapshots";
 export { LocalStore } from "./local";
 export { SupabaseStore } from "./supabase";
 export type { BaseStore } from "./base-store";

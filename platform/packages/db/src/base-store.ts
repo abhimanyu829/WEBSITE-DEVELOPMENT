@@ -46,11 +46,17 @@ import {
   type SubscriptionRow,
   type TemplateFileRow,
   type TemplateRow,
+  type TemplateVersionRow,
   type WebhookDlqRow,
   type WebhookEventRow,
 } from "@getlayers/shared";
 import { BasePrimitives, type AnyRow, type Filter, type ListOptions } from "./primitives";
 import { resolveRegisteredFeature } from "./feature-policy";
+import {
+  buildTemplateSnapshot,
+  templateSnapshotFromRow,
+  type TemplateSnapshotData,
+} from "./template-snapshots";
 
 const BOOLEAN_FEATURES = new Set<FeatureKey>(["mcp_access", "premium_models"]);
 
@@ -540,6 +546,52 @@ export abstract class BaseStore extends BasePrimitives {
     return files.sort((a, b) => (a.path === "index.html" ? -1 : b.path === "index.html" ? 1 : a.path.localeCompare(b.path)));
   }
 
+  async listTemplateVersions(templateId: string): Promise<TemplateVersionRow[]> {
+    const rows = await this.list<TemplateVersionRow>("template_versions", { template_id: templateId }, { orderBy: "version", ascending: false });
+    return rows;
+  }
+
+  /**
+   * Records an immutable snapshot for a template version. Re-calling for an
+   * existing version never overwrites the stored snapshot: published template
+   * versions are append-only.
+   */
+  async recordTemplateVersion(
+    template: TemplateRow,
+    files: Array<{ path: string; content: string }>,
+    version: number,
+    userId: string | null,
+  ): Promise<TemplateVersionRow> {
+    const existing = await this.getOne<TemplateVersionRow>("template_versions", { template_id: template.id, version });
+    if (existing && templateSnapshotFromRow(existing)) return existing;
+    const snapshot = buildTemplateSnapshot(template, files, version);
+    const row = await this.insert<TemplateVersionRow>("template_versions", {
+      template_id: template.id,
+      version,
+      snapshot: snapshot as unknown as AnyRow,
+      build_status: template.build_status,
+      created_by: userId,
+    } as AnyRow);
+    return row ?? existing ?? ({ id: "", template_id: template.id, version, snapshot: snapshot as unknown as AnyRow, build_status: template.build_status, created_by: userId } as unknown as TemplateVersionRow);
+  }
+
+  /** Returns the latest immutable snapshot, lazily freezing legacy/seed templates once. */
+  async ensureLatestTemplateSnapshot(templateId: string): Promise<{ versionRow: TemplateVersionRow; snapshot: TemplateSnapshotData } | null> {
+    const template = await this.getTemplate(templateId);
+    if (!template) return null;
+    const versions = await this.listTemplateVersions(templateId);
+    for (const row of versions) {
+      const parsed = templateSnapshotFromRow(row);
+      if (parsed) return { versionRow: row, snapshot: parsed };
+    }
+    const templateFiles = await this.getTemplateFiles(templateId);
+    const files = templateFiles.length > 0 ? templateFiles.map((f) => ({ path: f.path, content: f.content })) : [{ path: "index.html", content: template.prompt_text }];
+    const versionRow = await this.recordTemplateVersion(template, files, template.version ?? 1, template.created_by ?? null);
+    const snapshot = templateSnapshotFromRow(versionRow);
+    if (!snapshot) return null;
+    return { versionRow, snapshot };
+  }
+
   async createTemplate(
     input: {
       title: string;
@@ -607,6 +659,7 @@ export abstract class BaseStore extends BasePrimitives {
         } as AnyRow),
       );
     }
+    await this.recordTemplateVersion(template, normalised, template.version ?? 1, userId);
     await this.writeAudit({
       org_id: input.org_id ?? null,
       actor_user_id: userId,
@@ -640,7 +693,13 @@ export abstract class BaseStore extends BasePrimitives {
       next.version = (template.version ?? 1) + 1;
     }
     const rows = await this.update<TemplateRow>("templates", { id }, next as AnyRow);
-    return rows[0] ?? template;
+    const updated = rows[0] ?? template;
+    // New source changes produce a new append-only version snapshot. Non-file
+    // metadata updates keep the same version snapshot (idempotent).
+    if (source_html !== undefined) {
+      await this.recordTemplateVersion(updated, await this.getTemplateFiles(id), updated.version ?? 1, null);
+    }
+    return updated;
   }
 
   async publishTemplate(id: string, published: boolean, userId?: string | null): Promise<TemplateRow> {
@@ -648,6 +707,10 @@ export abstract class BaseStore extends BasePrimitives {
     if (!template) throw new AppError("NOT_FOUND", "Template not found.", 404);
     if (published && template.build_status !== "passed") {
       throw new AppError("BUILD_FAILED", "Only templates that pass build verification can be published.", 422);
+    }
+    if (published) {
+      // Freeze the exact files being published before enabling discovery.
+      await this.ensureLatestTemplateSnapshot(template.id);
     }
     const next = await this.update<TemplateRow>("templates", { id }, {
       is_published: published,
@@ -728,6 +791,14 @@ export abstract class BaseStore extends BasePrimitives {
     await this.checkEntitlement(input.orgId, "project_limit", 1);
     const existing = await this.list<ProjectRow>("projects", { org_id: input.orgId });
     const slug = uniqueSlug(input.name || `${template.title} Remix`, new Set(existing.map((p) => p.slug)));
+    // Clone from the immutable template snapshot, never from mutable template rows.
+    const snapshotInfo = await this.ensureLatestTemplateSnapshot(template.id);
+    const frozenFiles: Array<{ path: string; content: string }> =
+      snapshotInfo && snapshotInfo.snapshot.files.length > 0
+        ? snapshotInfo.snapshot.files.map((file) => ({ path: file.path, content: file.content }))
+        : (await this.getTemplateFiles(template.id))
+            .map((file) => ({ path: file.path, content: file.content }));
+    const sourceFiles = frozenFiles.length > 0 ? frozenFiles : [{ path: "index.html", content: template.prompt_text }];
     const project = await this.insert<ProjectRow>("projects", {
       org_id: input.orgId,
       template_id: template.id,
@@ -740,13 +811,13 @@ export abstract class BaseStore extends BasePrimitives {
       current_deployment_id: null,
       sandbox_id: null,
       created_by: input.userId,
+      source_template_version: snapshotInfo?.snapshot.version ?? template.version ?? 1,
+      source_template_hash: snapshotInfo?.snapshot.contentHash ?? null,
       last_activity_at: nowIso(),
       updated_at: nowIso(),
       archived_at: null,
     } as AnyRow);
 
-    const templateFiles = await this.getTemplateFiles(template.id);
-    const sourceFiles = templateFiles.length > 0 ? templateFiles : [{ path: "index.html", content: template.prompt_text }];
     const now = nowIso();
     await Promise.all(
       sourceFiles.map(async (file) => {
@@ -776,7 +847,7 @@ export abstract class BaseStore extends BasePrimitives {
         ? this.insert<ProjectFileRow>("project_files", {
             project_id: project.id,
             path: "site.json",
-            content: JSON.stringify({ framework: template.framework, template: template.slug, version: template.version }, null, 2),
+            content: JSON.stringify({ framework: template.framework, template: template.slug, version: snapshotInfo?.snapshot.version ?? template.version }, null, 2),
             binary_key: null,
             version: 1,
             updated_by: input.userId,
@@ -797,9 +868,22 @@ export abstract class BaseStore extends BasePrimitives {
         action: "project.created",
         resource_type: "project",
         resource_id: project.id,
-        metadata: { template: template.slug, name: project.name },
+        metadata: { template: template.slug, name: project.name, templateVersion: snapshotInfo?.snapshot.version ?? template.version },
       }),
     ]);
+    // Per-user isolated workspace descriptor bound to the exact frozen template version.
+    await this.insert<AnyRow>("editor_workspaces", {
+      org_id: input.orgId,
+      project_id: project.id,
+      owner_user_id: input.userId,
+      template_id: template.id,
+      template_version_id: snapshotInfo?.versionRow.id ?? null,
+      template_version: snapshotInfo?.snapshot.version ?? template.version ?? 1,
+      template_snapshot_hash: snapshotInfo?.snapshot.contentHash ?? null,
+      status: "active",
+      metadata: { templateSlug: template.slug, templateTitle: template.title },
+      updated_at: nowIso(),
+    } as AnyRow);
     return project;
   }
 

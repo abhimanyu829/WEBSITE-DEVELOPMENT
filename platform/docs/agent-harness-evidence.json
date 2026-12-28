@@ -1,0 +1,78 @@
+{
+  "recordedAt": "2026-12-29",
+  "scope": "Autonomous agent harness inside the existing editor (Phases 0-12)",
+  "baseline": {
+    "existingEditorStatus": "Prior editor upgrade verified green (web 38 files/184 tests, DB 20, studio packages, 41/41 checks)",
+    "migrationFilesAfter": 74,
+    "newMigration": "4721_agent_harness.sql (mirrored in supabase/migrations and packages/db/supabase/migrations)"
+  },
+  "commands": {
+    "webTests": {
+      "command": "corepack pnpm --filter @getlayers/web test",
+      "result": "passed",
+      "testFiles": 40,
+      "tests": 195,
+      "durationSeconds": 380.04,
+      "notes": "Includes new agent-harness.test.ts (8 tests) and agent-harness-routes.test.ts (3 tests); all pre-existing web suites pass."
+    },
+    "dbTests": {
+      "command": "corepack pnpm --filter @getlayers/db test",
+      "result": "passed",
+      "testFiles": 4,
+      "tests": 20
+    },
+    "studioCodeIntelTests": { "command": "corepack pnpm --filter @getlayers/studio-code-intel test", "result": "passed", "testFiles": 1, "tests": 4 },
+    "studioAgentTests": { "command": "corepack pnpm --filter @getlayers/studio-agent test", "result": "passed", "testFiles": 1, "tests": 15 },
+    "studioWorkspaceTests": { "command": "corepack pnpm --filter @getlayers/studio-workspace test", "result": "passed", "testFiles": 1, "tests": 11 },
+    "sandboxTests": { "command": "corepack pnpm --filter @getlayers/sandbox test", "result": "passed", "testFiles": 1, "tests": 28 },
+    "checkTypes": {
+      "command": "$env:PATH = \"$env:TEMP\\opencode-pnpm-shim;$env:PATH\"; corepack pnpm check-types",
+      "result": "passed",
+      "tasks": "41 successful, 41 total"
+    },
+    "lint": {
+      "command": "$env:PATH = \"$env:TEMP\\opencode-pnpm-shim;$env:PATH\"; corepack pnpm lint",
+      "result": "passed",
+      "tasks": "41 successful, 41 total"
+    },
+    "webProductionBuild": {
+      "command": "$env:ALLOW_DEMO_MODE='true'; corepack pnpm --filter @getlayers/web build",
+      "result": "passed",
+      "notes": "Compiled successfully, TypeScript passed, 25 static pages generated. Local build uses ALLOW_DEMO_MODE=true because production secret env vars are intentionally not present."
+    },
+    "securityInvariants": { "command": "node scripts/security-invariants.mjs", "result": "passed", "detail": "890 source files checked; env isolation + zero-any + RLS gates green" },
+    "rlsGate": { "command": "node packages/db/scripts/check-rls.mjs", "result": "passed", "detail": "306 public tables, all with explicit ENABLE + FORCE row level security" },
+    "destructiveSqlGate": { "command": "node scripts/check-destructive-sql.mjs", "result": "passed", "detail": "148 migration files scanned" },
+    "migrationMirror": { "result": "passed", "detail": "supabase/migrations and packages/db/supabase/migrations: 74 files each, 0 name diffs, 0 content mismatches" }
+  },
+  "newTests": {
+    "apps/web/src/features/__tests__/agent-harness.test.ts": [
+      "Tool catalog registration with schemas/risk/categories",
+      "Real canonical filesystem tools: create/read/patch/replace/search/symbols/metadata/directory/rename/move/delete/compare/diff/changed + traversal/secret/plan-mode denials",
+      "Real terminal/package/diagnostics/timeout/process/git operations (node, npm scripts, node --test, git init/baseline/status/diff/commit/log/branch/stash/pop/restore, kill on timeout)",
+      "Real isolated SQLite database validation/migration/list/describe/query/blocked destructive SQL",
+      "Autonomous multi-turn harness edit/inspect/API-route runs with persisted events, requirement ledger, checkpoints, memory and secret-free views; plan mode honest failure",
+      "Approval gating: destructive tool pause, reject keeps file, approve executes and completes",
+      "Pause/resume, cancel during model wait, crash-resume from persisted EXECUTING state, subagent tool containment and write scope, memory credential redaction/isolation, concurrent workspace lock conflict",
+      "Real dev server start with HTTP readiness and real Playwright Chromium: open, inspect DOM, fill, select, click, wait for rendered text, bad selector failure, responsive check, screenshot PNG artifact, blocked external network request, URL/SSRF rejection, close, stop"
+    ],
+    "apps/web/src/features/__tests__/agent-harness-routes.test.ts": [
+      "Tool catalog, memory, subagent and processes routes with ownership checks",
+      "Run create/list/read/stream/events/cancel routes, cross-user 403, cross-org 404, wrong-project 404",
+      "Approval route rejection path keeps destructive work unexecuted"
+    ]
+  },
+  "measuredObservations": {
+    "browserToolTestTargetedDurationSeconds": 15.96,
+    "harnessToolSuiteTargetedDurationSeconds": 57.13,
+    "fullWebSuiteDurationSeconds": 380.04,
+    "notes": "Durations are actual observed test-run wall times on the local Windows environment under the stated load; no synthetic benchmark values were invented. Per-run harness duration is also persisted in editor_performance_metrics metric_key=harness.run.duration."
+  },
+  "honestLimitations": [
+    "Default built-in harness model is deterministic; external LLM tool-calling via the configured-provider adapter (existing invokeAgentModel routing/privacy/fallback) was not exercised against a live external LLM endpoint.",
+    "Local workspace command execution is a real Node child-process runtime scoped to the per-user workspace directory; it is disabled in production unless HARNESS_ALLOW_LOCAL_RUNTIME=true. Production should use the isolated remote sandbox/terminal provider, which was not live-verified here.",
+    "Playwright browser automation was verified with real system Chrome/Edge on Windows against a local workspace dev server; other environments require an installed Chromium-compatible browser.",
+    "External MCP servers, live external databases, Clerk multi-user browser sessions and live connector grants were not exercised against external infrastructure; ownership, approval, SSRF, encryption and failure paths were tested.",
+    "Visual DOM click-to-source overlay is not injected into opaque-origin preview iframes; existing inspector/source selection mapping remains."
+  ]
+}

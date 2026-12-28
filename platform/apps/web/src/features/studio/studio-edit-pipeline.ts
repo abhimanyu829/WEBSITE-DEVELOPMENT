@@ -40,6 +40,15 @@ import {
   studioAutoRecoveryEnabled,
   syncProjectSandbox,
 } from "./workspace-service";
+import {
+  acknowledgeRunCancellation,
+  acquireWorkspaceLock,
+  isRunCancellationRequested,
+  releaseWorkspaceLock,
+} from "@/features/editor-platform/locks";
+import { recordRequirementLedger, summarizeRequirementLedger } from "@/features/editor-platform/requirements";
+import { createCheckpoint } from "@/features/editor-platform/checkpoints";
+import { refreshProjectKnowledge } from "@/features/editor-platform/knowledge";
 
 export interface StudioFileSummary {
   path: string;
@@ -67,6 +76,14 @@ export interface StudioAiEditResult {
     summary: string;
     screenshotRefs: string[];
     editAttempts: number;
+    requirements?: Array<{
+      description: string;
+      verificationStatus: string;
+      passed: boolean;
+      verificationDetail: string | null;
+      targetFiles: string[];
+    }>;
+    requirementSummary?: { total: number; passed: number; failed: number; notVerified: number; pending: number; allPassed: boolean };
   };
 }
 
@@ -278,9 +295,11 @@ export async function runStudioAgentAiEdit(input: {
     60_000,
     `${activeModel.display_name} is receiving too many requests. Wait a moment and try again.`,
   );
-  await store.consumeEntitlement(auth.orgId, "ai_edits", 1);
-  let aiEditQuotaReserved = true;
+  const editLock = await acquireWorkspaceLock({ auth, projectId: project.id, lockKey: "workspace", taskType: "ai_edit", ttlSeconds: 300 });
+  let aiEditQuotaReserved = false;
   try {
+  await store.consumeEntitlement(auth.orgId, "ai_edits", 1);
+  aiEditQuotaReserved = true;
   await ensurePlanCreditGrant(auth.orgId, auth.userId);
 
   const session = await store.getOrCreateChatSession(project.id, auth.orgId, auth.userId);
@@ -584,6 +603,52 @@ export async function runStudioAgentAiEdit(input: {
     };
   }
 
+  // Workspace-scoped cancellation is checked before any canonical commit.
+  let cancelRequested = false;
+  try {
+    cancelRequested = await isRunCancellationRequested(auth.orgId, project.id, [runId, studioRunId]);
+  } catch (error) {
+    logPipelineError("cancel_check", error, { studioRunId, runId });
+  }
+  if (cancelRequested) {
+    await acknowledgeRunCancellation(auth.orgId, project.id, [runId, studioRunId]).catch((error: unknown) => logPipelineError("cancel_ack", error, { studioRunId }));
+    await store.updateRows("studio_agent_runs", { id: studioRunId }, {
+      status: "cancelled",
+      summary: "Run cancelled before changes were committed.",
+      error: "Run cancelled before changes were committed.",
+      stages: agentResult.stages,
+      token_usage: agentResult.tokenUsage,
+      completed_at: nowIso(),
+      updated_at: nowIso(),
+    }).catch((error: unknown) => logPipelineError("cancel_persist", error, { studioRunId }));
+    await store.updateGenerationRun(run.id, { status: "failed", error: "Run cancelled before changes were committed.", finished_at: nowIso() }).catch((error: unknown) => logPipelineError("cancel_generation", error, { runId }));
+    await recordRequirementLedger({
+      auth,
+      projectId: project.id,
+      runId: studioRunId,
+      prompt: input.prompt,
+      evidence: {
+        status: "cancelled",
+        verificationOk: false,
+        buildOk: null,
+        previewOk: null,
+        testsOk: null,
+        failureReason: "Run cancelled before changes were committed.",
+        changedPaths: [],
+        summary: "Run cancelled.",
+      },
+    }).catch((error: unknown) => logPipelineError("cancel_requirements", error, { studioRunId }));
+    await store.writeAudit({
+      org_id: auth.orgId,
+      actor_user_id: auth.userId,
+      action: "editor.run.cancelled",
+      resource_type: "project",
+      resource_id: project.id,
+      metadata: { runId: run.id, studioRunId },
+    });
+    throw new AppError("STUDIO_CANCELLED", "Run was cancelled before changes were committed.", 409, { code: "STUDIO_CANCELLED", runId: run.id, studioRunId });
+  }
+
   const totalInput = finiteTokenCount(agentResult.tokenUsage.input) || estimateTokens(projectFiles.map((f) => f.content).join("\n") + input.prompt);
   const totalOutput = finiteTokenCount(agentResult.tokenUsage.output) || estimateTokens(JSON.stringify(agentResult.plan) + agentResult.summary);
   const totalCost = Number.isFinite(agentResult.tokenUsage.cost) ? Math.max(0, agentResult.tokenUsage.cost) : 0;
@@ -601,6 +666,13 @@ export async function runStudioAgentAiEdit(input: {
         return { op: "update_file" as const, path: change.path, content: change.after, summary: `Updated ${change.path}` };
       });
       if (operations.length > 0) {
+        await createCheckpoint({
+          auth,
+          projectId: project.id,
+          label: "pre-edit",
+          runId: studioRunId,
+          metadata: { automatic: true, generationRunId: run.id },
+        }).catch((error: unknown) => logPipelineError("pre_edit_checkpoint", error, { orgId: auth.orgId, projectId: project.id, runId }));
         const applied = await store.applyFileOperations({
           orgId: auth.orgId,
           projectId: project.id,
@@ -615,6 +687,14 @@ export async function runStudioAgentAiEdit(input: {
         const safeAppliedFiles = applied.files.filter((file) => !isSensitivePath(file.path)).map((f) => ({ path: f.path, content: f.content }));
         await syncProjectSandbox({ projectId: project.id, orgId: auth.orgId, files: safeAppliedFiles }).catch((error: unknown) => logPipelineError("post_edit_sync", error, { orgId: auth.orgId, projectId: project.id, runId }));
         await indexProjectCode({ projectId: project.id, orgId: auth.orgId, files: safeAppliedFiles }).catch((error: unknown) => logPipelineError("post_edit_index", error, { orgId: auth.orgId, projectId: project.id, runId }));
+        await refreshProjectKnowledge({ auth, projectId: project.id }).catch((error: unknown) => logPipelineError("post_edit_knowledge", error, { orgId: auth.orgId, projectId: project.id, runId }));
+        await createCheckpoint({
+          auth,
+          projectId: project.id,
+          label: "post-edit",
+          runId: studioRunId,
+          metadata: { automatic: true, generationRunId: run.id, changedFiles: changed.map((c) => c.path) },
+        }).catch((error: unknown) => logPipelineError("post_edit_checkpoint", error, { orgId: auth.orgId, projectId: project.id, runId }));
       }
     }
     if (changed.length === 0) {
@@ -696,6 +776,26 @@ export async function runStudioAgentAiEdit(input: {
         tokenOutput: totalOutput,
       },
     });
+      const successRequirements = await recordRequirementLedger({
+      auth,
+      projectId: project.id,
+      runId: studioRunId,
+      prompt: input.prompt,
+      evidence: {
+        status: "succeeded",
+        verificationOk: agentResult.verification.ok,
+        buildOk: agentResult.verification.buildOk,
+        previewOk: agentResult.verification.visionChecks.passed,
+        testsOk: agentResult.verification.smokeTests.every((c) => c.passed),
+        changedPaths: rawChanged.map((change) => change.path),
+        changedContents: rawChanged.map((change) => ({ path: change.path, before: change.before, after: change.after, summary: change.summary })),
+        summary: assistantContent,
+      },
+    }).catch((error: unknown) => {
+      logPipelineError("requirement_ledger", error, { studioRunId });
+      return [];
+    });
+    const successRequirementSummary = summarizeRequirementLedger(successRequirements);
     return {
       run: finished,
       userMessage,
@@ -720,6 +820,14 @@ export async function runStudioAgentAiEdit(input: {
         summary: assistantContent,
         screenshotRefs: agentResult.verification.screenshotRefs,
         editAttempts: agentResult.editAttempts.length,
+        requirements: successRequirements.map((requirement) => ({
+          description: requirement.description,
+          verificationStatus: requirement.verificationStatus,
+          passed: requirement.passed,
+          verificationDetail: requirement.verificationDetail,
+          targetFiles: requirement.targetFiles,
+        })),
+        requirementSummary: successRequirementSummary,
       },
     };
   }
@@ -770,6 +878,22 @@ export async function runStudioAgentAiEdit(input: {
     resource_id: project.id,
     metadata: { runId: run.id, studioRunId, error: friendly.slice(0, 300), recovered: false },
   });
+  await recordRequirementLedger({
+    auth,
+    projectId: project.id,
+    runId: studioRunId,
+    prompt: input.prompt,
+    evidence: {
+      status: isBlocked ? "blocked" : "failed",
+      verificationOk: agentResult.verification.ok,
+      buildOk: agentResult.verification.buildOk,
+      previewOk: agentResult.verification.visionChecks.passed,
+      testsOk: agentResult.verification.smokeTests.every((c) => c.passed),
+      failureReason: friendly,
+      changedPaths: [],
+      summary: friendly,
+    },
+  }).catch((error: unknown) => logPipelineError("requirement_ledger_failure", error, { studioRunId }));
   const sandboxUnavailable = agentResult.errorCode === "SANDBOX_UNAVAILABLE" || /workspace|sandbox/i.test(friendly);
   if (pendingUpstreamError) throw pendingUpstreamError;
   throw new AppError(
@@ -782,5 +906,6 @@ export async function runStudioAgentAiEdit(input: {
     if (aiEditQuotaReserved) {
       await store.refundEntitlement(auth.orgId, "ai_edits", 1).catch((error: unknown) => logPipelineError("quota_refund", error, { orgId: auth.orgId, projectId: project.id }));
     }
+    await releaseWorkspaceLock({ auth, projectId: project.id, lockId: editLock.id }).catch((error: unknown) => logPipelineError("release_lock", error, { orgId: auth.orgId, projectId: project.id }));
   }
 }

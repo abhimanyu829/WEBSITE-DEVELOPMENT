@@ -15,7 +15,8 @@
   },
   "dependencies": {
     "@getlayers/context-security": "workspace:*",
-    "@getlayers/shared": "workspace:*"
+    "@getlayers/shared": "workspace:*",
+    "typescript": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",

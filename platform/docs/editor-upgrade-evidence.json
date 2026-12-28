@@ -1,0 +1,109 @@
+{
+  "recordedAt": "2026-12-28",
+  "scope": "Editor subsystem additive upgrade (Phases 0-11)",
+  "baseline": {
+    "migrationFilesBefore": 72,
+    "migrationFilesAfter": 73,
+    "priorEvidence": "platform/docs/studio-phases-45-52-evidence.json"
+  },
+  "commands": {
+    "webTests": {
+      "command": "corepack pnpm --filter @getlayers/web test",
+      "result": "passed",
+      "testFiles": 38,
+      "tests": 184,
+      "durationSeconds": 108.95,
+      "notes": "Includes 9 new editor-platform-upgrade tests and 5 new editor-platform-routes tests; all pre-existing 36 web test files pass."
+    },
+    "dbTests": {
+      "command": "corepack pnpm --filter @getlayers/db test",
+      "result": "passed",
+      "testFiles": 4,
+      "tests": 20
+    },
+    "studioCodeIntelTests": {
+      "command": "corepack pnpm --filter @getlayers/studio-code-intel test",
+      "result": "passed",
+      "testFiles": 1,
+      "tests": 4
+    },
+    "studioAgentTests": {
+      "command": "corepack pnpm --filter @getlayers/studio-agent test",
+      "result": "passed",
+      "testFiles": 1,
+      "tests": 15
+    },
+    "studioWorkspaceTests": {
+      "command": "corepack pnpm --filter @getlayers/studio-workspace test",
+      "result": "passed",
+      "testFiles": 1,
+      "tests": 11
+    },
+    "sandboxTests": {
+      "command": "corepack pnpm --filter @getlayers/sandbox test",
+      "result": "passed",
+      "testFiles": 1,
+      "tests": 28
+    },
+    "checkTypes": {
+      "command": "$env:PATH = \"$env:TEMP\\opencode-pnpm-shim;$env:PATH\"; corepack pnpm check-types",
+      "result": "passed",
+      "tasks": "41 successful, 41 total"
+    },
+    "lint": {
+      "command": "$env:PATH = \"$env:TEMP\\opencode-pnpm-shim;$env:PATH\"; corepack pnpm lint",
+      "result": "passed",
+      "tasks": "41 successful, 41 total"
+    },
+    "webProductionBuild": {
+      "command": "$env:ALLOW_DEMO_MODE='true'; corepack pnpm --filter @getlayers/web build",
+      "result": "passed",
+      "notes": "Compiled successfully, TypeScript finished, 25 static pages generated. A prior build attempt without ALLOW_DEMO_MODE failed closed on missing production secrets (MCP_INTERNAL_SECRET, PREVIEW_TOKEN_SECRET, CRON_SECRET), confirming env validation remains enforced; no code was changed to bypass it."
+    },
+    "securityInvariants": {
+      "command": "node scripts/security-invariants.mjs",
+      "result": "passed",
+      "detail": "860 source files checked; env isolation + zero-any + RLS ENABLE/FORCE gates green"
+    },
+    "rlsGate": {
+      "command": "node packages/db/scripts/check-rls.mjs",
+      "result": "passed",
+      "detail": "297 public tables, all with explicit ENABLE + FORCE row level security"
+    },
+    "destructiveSqlGate": {
+      "command": "node scripts/check-destructive-sql.mjs",
+      "result": "passed",
+      "detail": "146 migration files scanned"
+    },
+    "migrationMirror": {
+      "result": "passed",
+      "detail": "supabase/migrations and packages/db/supabase/migrations: 73 files each, 0 name diffs, 0 content mismatches"
+    }
+  },
+  "newTests": {
+    "editor-platform-upgrade.test.ts": [
+      "Per-user independent workspaces cloned from immutable template versions; cross-user/cross-tenant/IDOR rejection",
+      "AST/dependency/route/component/DB/env/test knowledge index with incremental indexing and search",
+      "Requirement extraction + honest per-requirement verification ledger (partial completion, failed run)",
+      "Checkpoints, diffs, rollback, audit history, cross-user rejection",
+      "Asset validation, magic-byte/MIME checks, SVG sanitization, secure content headers, deletion, isolation",
+      "Isolated SQLite workspace migrations/queries, destructive SQL blocking, encrypted DB credentials, SSRF host blocking, revocation",
+      "Workspace locks, stale expiry, 409 conflict, cancellation, run status mapping, persisted SSE events",
+      "Read-only source explorer tree/redaction/changed indicators/search/line-range/audit/isolation",
+      "Preview health without provisioning side effects + version-confirmed refresh, metrics and audit"
+    ],
+    "editor-platform-routes.test.ts": [
+      "Source route owner/other-user/other-org/traversal behavior and secret redaction",
+      "Checkpoint/lock/health/knowledge/asset-content route ownership and secret-free list payloads",
+      "Migration/query/cancel/run-status route auth and SQL write blocking",
+      "Sandbox policy route exposes isolation defaults and no token secrets",
+      "Workspaces route per-user template clone and cross-user denial"
+    ]
+  },
+  "honestLimitations": [
+    "Remote sandbox providers, external SQL databases, Clerk multi-user sessions and live LLM provider calls were not exercised against external infrastructure in this environment.",
+    "Token-by-token LLM output streaming is not implemented by the pre-existing model gateway; SSE streams real persisted run stages/status/result events.",
+    "Visual selection maps source line ranges to AI prompts; no DOM click-to-source overlay is injected into the opaque-origin preview iframe.",
+    "Production build requires production secrets; verification used ALLOW_DEMO_MODE=true intentionally for local build validation."
+  ]
+}
