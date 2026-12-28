@@ -16,11 +16,22 @@ export async function POST(_request: Request, ctx: Ctx) {
     const { id } = await ctx.params;
     const store = getStore();
     const project = await store.getProjectForOrg(id, auth.orgId);
-    // Verify/auto-recover the project <-> sandbox binding before minting the signed URL.
-    const binding = await preparePreviewBinding({ projectId: project.id, orgId: auth.orgId });
+    // Mint the signed opaque-origin preview URL immediately — /preview/[id]
+    // renders directly from canonical DB files without blocking on remote sandbox.
     const signed = createSignedPreviewUrl(project.id, 900, { orgId: auth.orgId, userId: auth.userId });
-    const health = await getWorkspaceHealth({ projectId: project.id, orgId: auth.orgId, provisionIfMissing: false });
-    return jsonOk({ ...signed, projectId: project.id, bindingRecovered: binding.recovered, workspace: health });
+    const health = await getWorkspaceHealth({ projectId: project.id, orgId: auth.orgId, provisionIfMissing: false }).catch(() => ({
+      sandbox: "recovering" as const,
+      preview: "ready" as const,
+      bindingId: null,
+      providerKey: null,
+      lastHealthCheckAt: null,
+      expiresAt: null,
+      errorCode: null,
+      retryable: true,
+    }));
+    // Kick off binding recovery only in the background (never blocks preview load).
+    void preparePreviewBinding({ projectId: project.id, orgId: auth.orgId }).catch(() => undefined);
+    return jsonOk({ ...signed, projectId: project.id, bindingRecovered: false, workspace: health });
   } catch (error) {
     return handleApiError(error);
   }

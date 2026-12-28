@@ -7,6 +7,7 @@ import { listCustomStudioModels } from "@/features/custom-providers/runtime";
 import { isSensitivePath } from "@getlayers/context-security";
 import { getWorkspaceHealth } from "@/features/studio/workspace-service";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import { createSignedPreviewUrl } from "@/lib/preview-token";
 
 export const dynamic = "force-dynamic";
 
@@ -54,6 +55,7 @@ export async function GET(_request: Request, ctx: Ctx) {
       flags: Object.fromEntries(flags.map((f) => [f.key, f.enabled])),
       org: { id: auth.orgId, plan: auth.plan },
       appUrl: env.appUrl,
+      previewUrl: createSignedPreviewUrl(project.id, 900, { orgId: auth.orgId, userId: auth.userId }).url,
       workspace: {
         sandbox: workspace.sandbox,
         preview: workspace.preview,

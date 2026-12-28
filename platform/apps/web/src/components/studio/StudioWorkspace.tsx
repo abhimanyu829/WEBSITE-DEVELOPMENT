@@ -96,6 +96,7 @@ interface EditorPayload {
   flags: Record<string, boolean>;
   org: { id: string; plan: string };
   appUrl: string;
+  previewUrl?: string | null;
   workspace?: {
     sandbox: "ready" | "recovering" | "failed";
     preview: "ready" | "recovering" | "failed";
@@ -223,6 +224,9 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
   const applyPayload = useCallback((data: EditorPayload) => {
     setPayload(data);
     setFiles(data.files);
+    if (typeof data.previewUrl === "string" && data.previewUrl.length > 0) {
+      setPreviewUrl(data.previewUrl);
+    }
     setMessages(data.messages);
     setDeployments(data.deployments);
     setProject(data.project);
@@ -265,7 +269,7 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
 
   // Load a signed opaque-origin preview without exposing raw source in API payloads.
   useEffect(() => {
-    if (!payload) return;
+    if (!payload || previewUrl) return;
     let cancelled = false;
     fetch(`/api/projects/${projectId}/preview-url`, { method: "POST" })
       .then((response) => response.json().catch(() => ({})))
@@ -278,7 +282,7 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [payload, projectId]);
+  }, [payload, previewUrl, projectId]);
 
   useEffect(() => {
     const el = chatScrollRef.current;
