@@ -14,16 +14,17 @@ import {
 } from "@getlayers/shared";
 import type { ResolvedModelEndpoint } from "@getlayers/custom-model-providers";
 import {
+  callCustomProviderWithUsage,
   parseCustomSelection,
   resolveCustomEndpointForOrg,
   resolvePhase6FallbackModel,
-  runCustomProviderEditCompletion,
 } from "@/features/custom-providers/runtime";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { logEvent } from "@/lib/logger";
 import { redactSecrets, isSensitivePath } from "@getlayers/context-security";
 import { chargeAiEditCredits, ensurePlanCreditGrant } from "@/features/credits/credits";
 import {
+  buildSmallModelPrompt,
   runStudioAgentEdit,
   type StudioAgentResult,
   type StudioModelPlannerInput,
@@ -385,20 +386,35 @@ export async function runStudioAgentAiEdit(input: {
         const filesForModel = plannerInput.files.filter((file) => !isSensitivePath(file.path));
         if (activeCustom) {
           try {
-            const result = await runCustomProviderEditCompletion({
+            // Send the compact code-intel context + real session history with the
+            // native studio-agent tool protocol instead of dumping raw 400KB+ files.
+            const systemMessage = buildSmallModelPrompt({
+              contextText: plannerInput.contextText,
+              prompt: plannerInput.prompt,
+              allowedBackend: plannerInput.allowedBackend,
+              attempt: plannerInput.attempt,
+              feedback: plannerInput.feedback,
+            });
+            const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+              { role: "system", content: systemMessage },
+              ...history.slice(-8).map((turn) => ({ role: turn.role, content: turn.content.slice(0, 2000) })),
+              { role: "user", content: promptForModel },
+            ];
+            const result = await callCustomProviderWithUsage({
               orgId: auth.orgId,
               resolved: activeCustom,
-              prompt: promptForModel,
-              files: filesForModel,
-              history: [],
+              messages,
+              maxTokens: Math.min(16000, Number(activeCustom.planPolicy.max_tokens_per_request ?? 12000)),
+              temperature: 0.2,
+              responseFormat: { type: "json_object" },
               requestId: runId,
             });
             return {
-              text: convertPlanToProtocolText(result.plan),
-              tokenInput: result.tokenInput,
-              tokenOutput: result.tokenOutput,
-              costEstimate: result.costEstimate,
-              provider: result.provider,
+              text: result.content,
+              tokenInput: Math.max(0, Math.round(result.tokenInput)),
+              tokenOutput: Math.max(0, Math.round(result.tokenOutput)),
+              costEstimate: 0,
+              provider: `${activeCustom.providerKey}/${activeCustom.modelId}`,
             };
           } catch (error) {
             if (error instanceof AppError && error.code === "FEATURE_RESTRICTED") throw error;
@@ -427,7 +443,7 @@ export async function runStudioAgentAiEdit(input: {
             });
             activeModel = fallback;
             activeCustom = null;
-            const fallbackResult = await runModel({ config: fallback, prompt: promptForModel, files: filesForModel, history: [] });
+            const fallbackResult = await runModel({ config: fallback, prompt: promptForModel, files: filesForModel, history });
             return {
               text: convertPlanToProtocolText(fallbackResult.plan),
               tokenInput: fallbackResult.tokenInput,
@@ -437,7 +453,7 @@ export async function runStudioAgentAiEdit(input: {
             };
           }
         }
-        const result = await runModel({ config: activeModel, prompt: promptForModel, files: filesForModel, history: [] });
+        const result = await runModel({ config: activeModel, prompt: promptForModel, files: filesForModel, history });
         return {
           text: convertPlanToProtocolText(result.plan),
           tokenInput: result.tokenInput,

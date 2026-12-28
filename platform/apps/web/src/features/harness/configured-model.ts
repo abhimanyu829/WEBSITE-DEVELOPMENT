@@ -51,19 +51,25 @@ export function createConfiguredHarnessModel(auth: AuthContext, projectId: strin
       const systemMessages = history.filter((message) => message.role === "system");
       const lastSystem = systemMessages.length > 0 ? String(systemMessages[systemMessages.length - 1]?.content ?? "") : "";
       const repairFeedback = lastSystem.includes("VERIFICATION FAILED") ? lastSystem : null;
-      if (toolMessages.length > 0 && !repairFeedback) {
-        const failedTools = toolMessages.filter((message) => message.ok === false);
+      // Allow multi-turn iteration (bounded) so the model can inspect tool errors/results
+      // instead of unconditionally quitting after the first tool turn.
+      const lastTurnErrors = toolMessages.slice(-5).filter((message) => message.ok === false);
+      const shouldStopAfterSuccess = toolMessages.length > 0 && lastTurnErrors.length === 0 && !repairFeedback && input.turn >= 2;
+      if (shouldStopAfterSuccess || input.turn > 6) {
         const summaries = toolMessages.slice(-5).map((message) => String(message.summary ?? "")).filter(Boolean);
         return {
           final: true,
           toolCalls: [],
-          finalSummary: failedTools.length > 0 ? `Completed with ${failedTools.length} tool error(s): ${failedTools.slice(-2).map((message) => String(message.summary ?? "")).join("; ")}` : summaries.join(" ").slice(0, 1200),
+          finalSummary: lastTurnErrors.length > 0 ? `Completed with ${lastTurnErrors.length} tool error(s): ${lastTurnErrors.slice(-2).map((message) => String(message.summary ?? "")).join("; ")}` : summaries.join(" ").slice(0, 1200),
         };
       }
       const files = (await getStore().getProjectFiles(projectId))
         .filter((file) => !isSensitivePath(file.path))
         .map((file) => ({ path: file.path, content: file.content }));
-      const prompt = repairFeedback ? `${input.prompt}\n\n${repairFeedback.slice(0, 1200)}` : input.prompt;
+      const recentToolFeedback = toolMessages.length > 0
+        ? `\n\nRECENT TOOL RESULTS:\n${toolMessages.slice(-6).map((m) => `- [${m.ok === false ? "FAIL" : "OK"}] ${String(m.summary ?? "").slice(0, 300)}`).join("\n")}`
+        : "";
+      const prompt = `${input.prompt}${recentToolFeedback}${repairFeedback ? `\n\n${repairFeedback.slice(0, 1200)}` : ""}`;
       const classification = classifyTask(prompt);
       const result = await invokeAgentModel({
         orgId: auth.orgId,
