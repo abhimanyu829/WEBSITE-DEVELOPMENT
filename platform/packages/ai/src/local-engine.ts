@@ -303,7 +303,8 @@ function replaceVisibleText(html: string, fromRaw: string, toRaw: string): { nex
 
 function parseRenameRequest(prompt: string): { from: string; to: string } | null {
   const patterns = [
-    /(?:make\s+changes?\s+(?:to\s+|in\s+)?|change|update|rename|replace|switch)\s+(?:the\s+)?(?:name\s+(?:of|from)\s+)?["'“”‘’]?([A-Za-z0-9][A-Za-z0-9 ._-]{1,40}?)["'“”‘’]?\s+(?:to|with|into|as)\s+(?:other\s+|new\s+|the\s+)?["'“”‘’]?([A-Za-z0-9][A-Za-z0-9 ._-]{1,50}?)["'“”‘’]?(?=$|[.!?,;]|(?:\s+and\s+))/i,
+    /(?:make\s+changes?(?:\s+(?:to|in|of))?|change|update|rename|replace|switch)\s+(?:the\s+)?(?:(?:brand|site|website|company|project|app|template)\s+)?(?:name\s+(?:of|from)\s+)?["'“”‘’]?([A-Za-z0-9][A-Za-z0-9 ._-]{1,40}?)["'“”‘’]?\s+(?:to|with|into|as|by)\s+(?:other\s+|another\s+|new\s+|the\s+)?["'“”‘’]?([A-Za-z0-9][A-Za-z0-9 ._-]{1,50}?)["'“”‘’]?(?=$|[.!?,;]|(?:\s+and\s+))/i,
+    /(?:change|update|rename)\s+["'“”‘’]?([A-Za-z0-9][A-Za-z0-9 ._-]{1,40}?)["'“”‘’]?\s+(?:name|title|brand)\s+(?:to|into|as)\s+(?:other\s+|another\s+|new\s+|the\s+)?["'“”‘’]?([A-Za-z0-9][A-Za-z0-9 ._-]{1,50}?)["'“”‘’]?(?=$|[.!?,;]|(?:\s+and\s+))/i,
   ];
   for (const re of patterns) {
     const m = re.exec(prompt);
@@ -390,7 +391,7 @@ export function planWithLocalEngine(input: { prompt: string; files: FileLike[] }
     const replaced = replaceVisibleText(html, rename.from, rename.to);
     if (replaced) {
       operations.push({
-        op: "write_file",
+        op: "update_file",
         path: "index.html",
         content: replaced.next,
         summary: `Rename “${replaced.matched}” to “${rename.to}” (${replaced.count} occurrence${replaced.count === 1 ? "" : "s"})`,
