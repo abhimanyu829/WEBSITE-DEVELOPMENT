@@ -56,7 +56,3 @@ async function run(request: Request) {
 export async function POST(request: Request) {
   return run(request);
 }
-
-export async function GET(request: Request) {
-  return run(request);
-}

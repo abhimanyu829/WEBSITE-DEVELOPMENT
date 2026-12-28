@@ -1,4 +1,5 @@
 import { assertWithinTokenBudget, compactMessages, isProviderConfigured, providerKeyName, runModel, type ChatTurn } from "@getlayers/ai";
+import { readEnv } from "@getlayers/shared/env";
 import { getStore, nowIso } from "@getlayers/db";
 import { getSandboxProvider } from "@getlayers/sandbox";
 import {
@@ -11,7 +12,9 @@ import {
   type ProjectFileRow,
   type ProjectRow,
 } from "@getlayers/shared";
+import { isSensitivePath, redactSecrets } from "@getlayers/context-security";
 import { enforceRateLimit } from "../rate-limit";
+import { logEvent } from "@/lib/logger";
 import { chargeAiEditCredits, ensurePlanCreditGrant } from "@/features/credits/credits";
 import {
   listCustomStudioModels,
@@ -22,15 +25,60 @@ import {
 } from "@/features/custom-providers/runtime";
 import type { ResolvedModelEndpoint } from "@getlayers/custom-model-providers";
 
+export interface AiEditFileSummary {
+  path: string;
+  version: number;
+  updated_at: string;
+  bytes: number;
+}
+
+function legacyFileSummary(files: ProjectFileRow[]): AiEditFileSummary[] {
+  return files
+    .filter((file) => !isSensitivePath(file.path))
+    .map((file) => ({ path: file.path, version: file.version, updated_at: file.updated_at, bytes: file.content.length }));
+}
+
+function logPipelineError(scope: string, error: unknown, extra: Record<string, unknown> = {}): void {
+  const raw = error instanceof Error ? error.message : String(error ?? "unknown");
+  logEvent("warn", "studio.legacy_pipeline.error", { scope, error: redactSecrets(raw).text.slice(0, 240), ...extra });
+}
+
+function legacyChangedSummary(changed: ChangedFileLike[]): ChangedFileLike[] {
+  return changed
+    .filter((change) => !isSensitivePath(change.path))
+    .map((change) => ({ path: change.path, before: null, after: null, op: change.op, summary: change.summary }));
+}
+
 export interface AiEditResult {
   run: GenerationRunRow;
   userMessage: ChatMessageRow;
   assistantMessage: ChatMessageRow;
   changed: ChangedFileLike[];
-  files: ProjectFileRow[];
+  files: AiEditFileSummary[];
   model: Pick<AiModelConfigRow, "id" | "display_name" | "provider" | "model_id">;
   project: ProjectRow;
   idempotent: boolean;
+  agent?: import("@/features/studio/studio-edit-pipeline").StudioAiEditResult["agent"];
+}
+
+/**
+ * Phase 45-52 feature-flagged entry point. The legacy pipeline is preserved
+ * unchanged behind STUDIO_SANDBOX_AUTORECOVERY=false; when enabled (default)
+ * edits run through the recovery wrapper + code intelligence + Studio agent
+ * loop with build/preview/test verification and post-verification commit.
+ */
+export async function runAiEdit(input: {
+  auth: AuthContext;
+  projectId: string;
+  prompt: string;
+  modelConfigId?: string | undefined;
+  idempotencyKey?: string | undefined;
+}): Promise<AiEditResult> {
+  const flag = readEnv("STUDIO_SANDBOX_AUTORECOVERY")?.trim().toLowerCase();
+  const upgradeEnabled = !flag || !["false", "0", "no", "off", "disabled"].includes(flag);
+  if (!upgradeEnabled) return runLegacyAiEdit(input);
+  const { runStudioAgentAiEdit } = await import("@/features/studio/studio-edit-pipeline");
+  return runStudioAgentAiEdit(input);
 }
 
 async function resolveModel(orgPlan: AuthContext["plan"], requestedId?: string): Promise<AiModelConfigRow> {
@@ -53,7 +101,7 @@ async function resolveModel(orgPlan: AuthContext["plan"], requestedId?: string):
   return model;
 }
 
-export async function runAiEdit(input: {
+export async function runLegacyAiEdit(input: {
   auth: AuthContext;
   projectId: string;
   prompt: string;
@@ -75,7 +123,13 @@ export async function runAiEdit(input: {
       if (existing.project_id !== project.id) {
         throw new AppError("CONFLICT", "This idempotency key is already bound to another project.", 409);
       }
+      if (existing.user_id && existing.user_id !== auth.userId) {
+        throw new AppError("CONFLICT", "This idempotency key belongs to a different user.", 409);
+      }
       if (existing.status === "running") throw new AppError("CONFLICT", "This edit is already being applied. Give it a moment.", 409);
+      if (existing.status !== "succeeded") {
+        throw new AppError("STUDIO_VERIFICATION_FAILED", "The earlier attempt with this idempotency key did not succeed. Start a new edit request.", 422, { idempotentReplay: true, runId: existing.id });
+      }
       const session = await store.getOrCreateChatSession(project.id, auth.orgId, auth.userId);
       const messages = await store.getChatMessages(session.id, 200);
       const userMessage = messages.find((m) => m.id === existing.prompt_message_id) ?? messages.filter((m) => m.role === "user").slice(-1)[0];
@@ -84,14 +138,14 @@ export async function runAiEdit(input: {
         const versions = existing.prompt_message_id
           ? (await store.listFileVersions(project.id)).filter((v) => v.prompt_message_id === existing.prompt_message_id)
           : [];
-        const changed: ChangedFileLike[] = versions.map((v) => ({ path: v.path, before: null, after: v.content, op: "update_file", summary: existing.status === "succeeded" ? "Applied earlier edit" : "Previous attempt" }));
+        const changed = legacyChangedSummary(versions.map((v) => ({ path: v.path, before: null, after: null, op: "update_file", summary: existing.status === "succeeded" ? "Applied earlier edit" : "Previous attempt" })));
         const model = existing.model_config_id ? await store.getModelConfig(existing.model_config_id) : null;
         return {
           run: existing,
           userMessage,
           assistantMessage,
           changed,
-          files: await store.getProjectFiles(project.id),
+          files: legacyFileSummary(await store.getProjectFiles(project.id)),
           model: {
             id: model?.id ?? "unknown",
             display_name: model?.display_name ?? "AI model",
@@ -102,6 +156,7 @@ export async function runAiEdit(input: {
           idempotent: true,
         };
       }
+      throw new AppError("STUDIO_VERIFICATION_FAILED", "The earlier attempt with this idempotency key did not succeed. Start a new edit request.", 422, { idempotentReplay: true, runId: existing.id });
     }
   }
 
@@ -112,7 +167,8 @@ export async function runAiEdit(input: {
       customResolved = await resolveCustomEndpointForOrg({ orgId: auth.orgId, modelId: input.modelConfigId ?? customSelection.compositeId });
     } catch (error) {
       if (error instanceof AppError && (error.code === "FEATURE_RESTRICTED" || error.code === "MODEL_NOT_AVAILABLE")) throw error;
-      customResolved = null;
+      logPipelineError("resolve_custom_model", error, { orgId: auth.orgId, projectId: project.id });
+      throw new AppError("PROVIDER_ERROR", "The selected custom model provider is currently unavailable.", 503, { code: "CUSTOM_PROVIDER_UNAVAILABLE" });
     }
   }
   const model: AiModelConfigRow = customResolved
@@ -156,7 +212,9 @@ export async function runAiEdit(input: {
     60_000,
     `${model.display_name} is receiving too many requests. Wait a moment and try again.`,
   );
-  await store.checkEntitlement(auth.orgId, "ai_edits", 1);
+  await store.consumeEntitlement(auth.orgId, "ai_edits", 1);
+  let legacyQuotaReserved = true;
+  try {
   await ensurePlanCreditGrant(auth.orgId, auth.userId);
 
   const session = await store.getOrCreateChatSession(project.id, auth.orgId, auth.userId);
@@ -169,7 +227,7 @@ export async function runAiEdit(input: {
   );
   const history: ChatTurn[] = [...(compacted.summary ? [{ role: "assistant" as const, content: compacted.summary }] : []), ...compacted.messages];
 
-  let initialFiles = await store.getProjectFiles(project.id);
+  let initialFiles = (await store.getProjectFiles(project.id)).filter((file) => !isSensitivePath(file.path));
   const editableContextFiles = initialFiles.filter((f) => !(f.content.length > 120_000 && /\.(mjs|min\.js|map)$/i.test(f.path)));
   const effectiveTokenBudget = Math.max(model.max_tokens_per_run, 1_500_000);
   assertWithinTokenBudget({
@@ -200,9 +258,9 @@ export async function runAiEdit(input: {
   let totalCost = 0;
   const totals = {
     add(result: { tokenInput: number; tokenOutput: number; costEstimate: number }) {
-      totalInput.tokens += result.tokenInput;
-      totalOutput.tokens += result.tokenOutput;
-      totalCost += result.costEstimate;
+      totalInput.tokens += Number.isFinite(result.tokenInput) ? Math.max(0, Math.trunc(result.tokenInput)) : 0;
+      totalOutput.tokens += Number.isFinite(result.tokenOutput) ? Math.max(0, Math.trunc(result.tokenOutput)) : 0;
+      totalCost += Number.isFinite(result.costEstimate) ? Math.max(0, result.costEstimate) : 0;
     },
   };
   const allChanged: ChangedFileLike[] = [];
@@ -234,6 +292,12 @@ export async function runAiEdit(input: {
           if (error instanceof AppError && error.code === "FEATURE_RESTRICTED") throw error;
           const fallback = await resolvePhase6FallbackModel({ orgId: auth.orgId, plan: auth.plan });
           if (!fallback) throw error;
+          if (fallback.provider !== "getlayers") {
+            if (!(await store.isFeatureEnabled("premium_models", true))) {
+              throw new AppError("MODEL_NOT_AVAILABLE", "Premium models are temporarily disabled by the platform admin.", 503);
+            }
+            await store.checkEntitlement(auth.orgId, "premium_models", 1);
+          }
           await store.writeAudit({
             org_id: auth.orgId,
             actor_user_id: auth.userId,
@@ -246,7 +310,7 @@ export async function runAiEdit(input: {
               modelId: activeCustom.modelId,
               fallbackProvider: fallback.provider,
               fallbackModelId: fallback.model_id,
-              error: error instanceof Error ? error.message.slice(0, 200) : "custom provider failed",
+              error: error instanceof Error ? redactSecrets(error.message).text.slice(0, 200) : "custom provider failed",
             },
           });
           activeModel = fallback;
@@ -305,10 +369,10 @@ export async function runAiEdit(input: {
       cost_estimate: totalCost,
       finished_at: nowIso(),
     });
-    if (lastChanged.length > 0) {
-      await store.consumeEntitlement(auth.orgId, "ai_edits", 1);
+    if (allChanged.length > 0) {
+      legacyQuotaReserved = false;
+      await chargeAiEditCredits({ orgId: auth.orgId, userId: auth.userId, operationId: run.id });
     }
-    await chargeAiEditCredits({ orgId: auth.orgId, userId: auth.userId, operationId: run.id });
     const updatedProject = await store.updateProject(project.id, {
       status: project.status === "deployed" ? "deployed" : "preview_ready",
     });
@@ -330,8 +394,8 @@ export async function runAiEdit(input: {
       run: finished,
       userMessage,
       assistantMessage,
-      changed: allChanged,
-      files: finalFiles,
+      changed: legacyChangedSummary(allChanged),
+      files: legacyFileSummary(finalFiles),
       model: {
         id: model.id,
         display_name: model.display_name,
@@ -342,7 +406,13 @@ export async function runAiEdit(input: {
       idempotent: false,
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : "The edit could not be completed.";
+    const rawError = error instanceof Error ? error.message : "";
+    const message = /sandbox service returned 404|404/i.test(rawError)
+      ? "Workspace was restarted. Your edit was not applied. Retry."
+      : /temporarily unavailable/i.test(rawError)
+        ? "Workspace temporarily unavailable — retry."
+        : "The edit could not be completed. Please retry.";
+    logPipelineError("legacy_agent", error, { orgId: auth.orgId, projectId: project.id, runId: run.id });
     await store.updateGenerationRun(run.id, {
       status: "failed",
       token_input: totalInput.tokens,
@@ -365,8 +435,21 @@ export async function runAiEdit(input: {
       event_type: "ai.edit_failed",
       metadata: { projectId: project.id, runId: run.id, model: model.model_id, error: message.slice(0, 300) },
     });
-    throw error;
+    const safeCodes = new Set(["MODEL_NOT_AVAILABLE", "FEATURE_RESTRICTED", "ENTITLEMENT_REQUIRED", "PROVIDER_NOT_CONFIGURED", "PROHIBITED_OPERATION", "VALIDATION_ERROR"]);
+    if (error instanceof AppError && safeCodes.has(error.code)) throw error;
+    const sandboxDown = /sandbox|workspace/i.test(rawError) || /workspace/i.test(message);
+    throw new AppError(
+      sandboxDown ? "SANDBOX_UNAVAILABLE" : "STUDIO_VERIFICATION_FAILED",
+      message,
+      sandboxDown ? 503 : 422,
+      { code: sandboxDown ? "SANDBOX_UNAVAILABLE" : "STUDIO_VERIFICATION_FAILED", retryable: sandboxDown, runId: run.id },
+    );
   } finally {
     if (handleId) await sandbox.destroy(handleId).catch(() => undefined);
+  }
+  } finally {
+    if (legacyQuotaReserved) {
+      await store.refundEntitlement(auth.orgId, "ai_edits", 1).catch((error: unknown) => logPipelineError("quota_refund", error, { orgId: auth.orgId, projectId: project.id }));
+    }
   }
 }

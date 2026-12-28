@@ -1,0 +1,72 @@
+{
+  "recordedAt": "2026-12-28T11:07:27.367Z",
+  "screens": {
+    "prompt1": {
+      "prompt": "Make changes the name of foma to other abhibhi",
+      "status": "succeeded",
+      "summary": "Renamed \"Forma\" to \"abhibhi\" across index.html, assets/js/chunk-01.mjs, assets/js/chunk-02.mjs, site.json (11 occurrences). Build ✓ · Preview ✓ · Tests ✓",
+      "changed": [
+        "index.html",
+        "assets/js/chunk-01.mjs",
+        "assets/js/chunk-02.mjs",
+        "site.json"
+      ],
+      "verification": {
+        "buildOk": true,
+        "visionPassed": true,
+        "testChecksPassed": true
+      },
+      "screenshotRefs": [
+        "screenshot://desktop/4344f5f3c40d80a2",
+        "screenshot://mobile/82764e1da616e0bb"
+      ]
+    },
+    "prompt2": {
+      "prompt": "CHANGE THIS COLOR OF THE WHITE BACKGROUND INTO THE BLACK ONE",
+      "status": "succeeded",
+      "summary": "Updated the background to black (#000000) across the theme tokens and styles (4 changes). Build ✓ · Preview ✓ · Tests ✓",
+      "changed": [
+        "index.html",
+        "site.json"
+      ],
+      "background": "#000000",
+      "meanLuminance": 0,
+      "whiteBlocks": [],
+      "visionPassed": true,
+      "screenshotRefs": [
+        "screenshot://desktop/30cac8fab17ddde1",
+        "screenshot://mobile/90a10f5905c86ab7"
+      ]
+    },
+    "headerFixed": true,
+    "aboutPresent": true
+  },
+  "quota": {
+    "limit": 20,
+    "used": 2,
+    "remaining": 18
+  },
+  "database": {
+    "studioAgentRuns": 6,
+    "studioVerificationResults": 5,
+    "studioEditAttempts": 19,
+    "projectCodeIndex": 5,
+    "sandboxBindings": 1,
+    "recoveryEvents": 2,
+    "auditRows": 8,
+    "failedSandboxBinding": "wf-sbx-1"
+  },
+  "security": {
+    "injectionBlocked": true,
+    "injectionAuditRows": 2,
+    "raw404InChat": false
+  },
+  "backend": {
+    "routeAdded": true,
+    "testAdded": true,
+    "changed": [
+      "app/api/health/route.ts",
+      "app/api/health/route.test.ts"
+    ]
+  }
+}

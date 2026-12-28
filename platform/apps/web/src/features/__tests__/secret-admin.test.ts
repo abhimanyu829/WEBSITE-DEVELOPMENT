@@ -29,6 +29,18 @@ vi.mock("@clerk/nextjs/server", () => {
       mockState.email
         ? { primaryEmailAddressId: "email_primary", emailAddresses: [{ id: "email_primary", emailAddress: mockState.email }] }
         : null,
+    clerkClient: async () => ({
+      users: {
+        getUser: async () =>
+          mockState.userId
+            ? {
+                id: mockState.userId,
+                primaryEmailAddressId: mockState.email ? "email_primary" : null,
+                emailAddresses: mockState.email ? [{ id: "email_primary", emailAddress: mockState.email }] : [],
+              }
+            : null,
+      },
+    }),
     clerkMiddleware: (handler: (auth: typeof authFn, request: unknown, event: unknown) => Promise<Response>) =>
       async (request: unknown, event: unknown) => handler(authFn, request, event),
   };

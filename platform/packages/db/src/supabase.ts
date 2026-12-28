@@ -34,6 +34,8 @@ interface FilterableQuery extends PromiseLike<SupabaseResult> {
   is(column: string, value: null): FilterableQuery;
   eq(column: string, value: string | number | boolean): FilterableQuery;
   select(columns?: string): FilterableQuery;
+  order(column: string, options?: { ascending?: boolean }): FilterableQuery;
+  limit(count: number): FilterableQuery;
 }
 
 function applyFilter(query: FilterableQuery, filter: Filter): FilterableQuery {
@@ -105,6 +107,25 @@ export class SupabaseStore extends BaseStore {
     return (data ?? []) as AnyRow[];
   }
 
+  /**
+   * Pushes ordering and limits down to Postgres instead of loading every row
+   * into application memory (critical for cross-tenant cron workers).
+   */
+  override async list<T = AnyRow>(table: string, filter: Filter = {}, options: { orderBy?: string; ascending?: boolean; limit?: number } = {}): Promise<T[]> {
+    if (this.schemaFallbackActive) return this.localFallback().list<T>(table, filter, options);
+    let query = applyFilter(asQuery(this.client.from(table).select("*")), filter);
+    if (options.orderBy) query = query.order(options.orderBy, { ascending: options.ascending !== false });
+    if (typeof options.limit === "number" && Number.isFinite(options.limit)) {
+      query = query.limit(Math.max(0, Math.trunc(options.limit)));
+    }
+    const { data, error } = await query;
+    if (error) {
+      if (this.useSchemaFallback(error.message)) return this.localFallback().list<T>(table, filter, options);
+      throw new Error(`[db:${table}:list] ${error.message}`);
+    }
+    return (data ?? []) as T[];
+  }
+
   async insertRow(table: string, row: AnyRow): Promise<AnyRow> {
     if (this.schemaFallbackActive) return this.localFallback().insertRow(table, row);
     const payload = stripUndefined(row);
@@ -172,6 +193,17 @@ export class SupabaseStore extends BaseStore {
       });
     }
     if (!result.entitlement) throw new Error("[db:entitlements:consume] RPC returned no entitlement row");
+    return result.entitlement;
+  }
+
+  override async refundEntitlement(orgId: string, feature: FeatureKey, amount = 1): Promise<EntitlementRow> {
+    if (this.schemaFallbackActive) return super.refundEntitlement(orgId, feature, amount);
+    if (BOOLEAN_FEATURES.has(feature) || feature === "project_limit") return super.refundEntitlement(orgId, feature, amount);
+    if (!Number.isFinite(amount) || amount <= 0) throw new AppError("VALIDATION_ERROR", "Refund amount must be positive.", 400);
+    const { data, error } = await this.client.rpc("refund_entitlement", { p_org_id: orgId, p_feature: feature, p_amount: Math.trunc(amount) });
+    if (error) throw new Error(`[db:entitlements:refund] ${error.message}`);
+    const result = (data ?? {}) as { allowed?: boolean; entitlement?: EntitlementRow };
+    if (!result.allowed || !result.entitlement) throw new Error("[db:entitlements:refund] RPC rejected refund");
     return result.entitlement;
   }
 

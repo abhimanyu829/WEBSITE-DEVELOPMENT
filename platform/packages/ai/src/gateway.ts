@@ -1,4 +1,5 @@
 import { aiEditPlanSchema, AppError, type AiEditPlan, type AiModelConfigRow } from "@getlayers/shared";
+import { isSensitivePath, redactSecrets } from "@getlayers/context-security";
 import { buildCodebaseIndex } from "./codebase-index";
 import { planWithLocalEngine, type FileLike } from "./local-engine";
 import { wrapUntrusted } from "./prompt-injection-guard";
@@ -79,17 +80,21 @@ Rules:
 export function buildMessages(input: { config: AiModelConfigRow; prompt: string; files: FileLike[]; history?: ChatTurn[] }) {
   const system = `${BASE_SYSTEM_PROMPT}${input.config.system_prompt ? `\n\nADMIN INSTRUCTIONS:\n${input.config.system_prompt}` : ""}`;
   const budget = Math.max(6000, Math.min(2_000_000, input.config.max_tokens_per_run * 4));
-  const codebaseIndex = wrapUntrusted("BACKEND CODEBASE INDEX", buildCodebaseIndex(input.files), 6_000);
-  const rawFiles = input.files
+  // Defense in depth at the external-LLM boundary: never send secret/config files
+  // or recognizable credentials to a model provider.
+  const safeFiles = input.files.filter((f) => !isSensitivePath(f.path));
+  const codebaseIndex = wrapUntrusted("BACKEND CODEBASE INDEX", redactSecrets(buildCodebaseIndex(safeFiles)).text, 6_000);
+  const rawFiles = safeFiles
     .filter((f) => !(f.content.length > 120_000 && /\.(mjs|min\.js|map)$/i.test(f.path)))
-    .map((f) => `--- FILE: ${f.path} ---\n${f.content.slice(0, 600_000)}`)
+    .map((f) => `--- FILE: ${f.path} ---\n${redactSecrets(f.content).text.slice(0, 600_000)}`)
     .join("\n\n")
     .slice(0, Math.min(budget, 1_500_000));
   const fileBlocks = `${codebaseIndex}\n\n${wrapUntrusted("CURRENT PROJECT FILES", rawFiles, 1_500_000)}`;
-  const rawHistory = (input.history ?? [])
+  const rawHistory = redactSecrets((input.history ?? [])
     .slice(-8)
     .map((t) => `${t.role.toUpperCase()}: ${t.content}`)
-    .join("\n")
+    .join("\n"))
+    .text
     .slice(0, 8000);
   const historyBlocks = wrapUntrusted("RECENT CONVERSATION", rawHistory || "(none)", 8000);
   const requestBlock = wrapUntrusted("USER REQUEST", input.prompt, 8000);
@@ -144,6 +149,15 @@ async function fetchJson(url: string, init: RequestInit, provider: string): Prom
   }
 }
 
+function finiteToken(value: unknown, fallback: number): number {
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? Math.max(0, Math.min(10_000_000, Math.round(parsed))) : Math.max(0, Math.min(10_000_000, Math.round(fallback)));
+}
+
+function estimateCostSafe(config: Pick<AiModelConfigRow, "input_price_per_mtok" | "output_price_per_mtok">, tokenInput: number, tokenOutput: number): number {
+  return estimateCost(config, finiteToken(tokenInput, 0), finiteToken(tokenOutput, 0));
+}
+
 async function callOpenAiCompatible(input: RunModelInput, baseUrl: string, apiKey: string, providerLabel: string) {
   const messages = buildMessages(input);
   const isOpenRouter = providerLabel === "openrouter";
@@ -169,8 +183,8 @@ async function callOpenAiCompatible(input: RunModelInput, baseUrl: string, apiKe
   );
   const text: string = json?.choices?.[0]?.message?.content ?? "";
   if (!text) throw new AppError("PROVIDER_ERROR", `${providerLabel} returned an empty response.`, 502);
-  const tokenInput = Number(json?.usage?.prompt_tokens ?? estimateTokens(messages.map((m) => m.content).join("\n")));
-  const tokenOutput = Number(json?.usage?.completion_tokens ?? estimateTokens(text));
+  const tokenInput = finiteToken(json?.usage?.prompt_tokens, estimateTokens(messages.map((m) => m.content).join("\n")));
+  const tokenOutput = finiteToken(json?.usage?.completion_tokens, estimateTokens(text));
   return { text, tokenInput, tokenOutput };
 }
 
@@ -204,8 +218,8 @@ async function callAnthropic(input: RunModelInput, apiKey: string) {
   if (!text) throw new AppError("PROVIDER_ERROR", "Anthropic returned an empty response.", 502);
   return {
     text,
-    tokenInput: Number(json?.usage?.input_tokens ?? estimateTokens(system + userText)),
-    tokenOutput: Number(json?.usage?.output_tokens ?? estimateTokens(text)),
+    tokenInput: finiteToken(json?.usage?.input_tokens, estimateTokens(system + userText)),
+    tokenOutput: finiteToken(json?.usage?.output_tokens, estimateTokens(text)),
   };
 }
 
@@ -234,8 +248,8 @@ async function callGoogle(input: RunModelInput, apiKey: string) {
   if (!text) throw new AppError("PROVIDER_ERROR", "Google returned an empty response.", 502);
   return {
     text,
-    tokenInput: Number(json?.usageMetadata?.promptTokenCount ?? estimateTokens(system + userText)),
-    tokenOutput: Number(json?.usageMetadata?.candidatesTokenCount ?? estimateTokens(text)),
+    tokenInput: finiteToken(json?.usageMetadata?.promptTokenCount, estimateTokens(system + userText)),
+    tokenOutput: finiteToken(json?.usageMetadata?.candidatesTokenCount, estimateTokens(text)),
   };
 }
 
@@ -245,9 +259,10 @@ async function callGoogle(input: RunModelInput, apiKey: string) {
  */
 export async function runModel(input: RunModelInput): Promise<RunModelResult> {
   const { config } = input;
+  const safeFiles = input.files.filter((f) => !isSensitivePath(f.path));
   if (config.provider === "getlayers") {
-    const plan = planWithLocalEngine({ prompt: input.prompt, files: input.files });
-    const tokenInput = estimateTokens(input.files.map((f) => f.content).join("\n") + input.prompt);
+    const plan = planWithLocalEngine({ prompt: input.prompt, files: safeFiles });
+    const tokenInput = estimateTokens(safeFiles.map((f) => f.content).join("\n") + input.prompt);
     const tokenOutput = estimateTokens(JSON.stringify(plan));
     return {
       plan,
@@ -286,13 +301,13 @@ export async function runModel(input: RunModelInput): Promise<RunModelResult> {
       throw new AppError("MODEL_NOT_AVAILABLE", "Unsupported model provider.", 400);
   }
   const plan = parsePlan(raw.text);
-  const tokenInput = Math.max(0, Math.round(raw.tokenInput));
-  const tokenOutput = Math.max(0, Math.round(raw.tokenOutput));
+  const tokenInput = finiteToken(raw.tokenInput, estimateTokens(raw.text));
+  const tokenOutput = finiteToken(raw.tokenOutput, estimateTokens(raw.text));
   return {
     plan,
     tokenInput,
     tokenOutput,
-    costEstimate: estimateCost(config, tokenInput, tokenOutput),
+    costEstimate: estimateCostSafe(config, tokenInput, tokenOutput),
     provider: config.provider,
   };
 }

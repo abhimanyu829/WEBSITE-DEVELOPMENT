@@ -34,7 +34,11 @@ describe("template archive ingestion", () => {
   });
 
   it("rejects binary files, missing index.html, invalid package.json, too many files and oversized archives", () => {
-    const binary = zipSync({ "index.html": strToU8(HTML), "logo.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]) });
+    // Safe static binaries (png/fonts/media) are intentionally skipped during ingest.
+    const image = zipSync({ "index.html": strToU8(HTML), "logo.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]) });
+    expect(extractZipTemplate(b64(image)).files.some((f) => f.path === "logo.png")).toBe(false);
+
+    const binary = zipSync({ "index.html": strToU8(HTML), "payload.bin": new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]) });
     expect(() => extractZipTemplate(b64(binary))).toThrow(/Binary file/);
 
     const noIndex = zipSync({ "page.html": strToU8(HTML) });

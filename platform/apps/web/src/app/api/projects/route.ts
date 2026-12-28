@@ -3,12 +3,15 @@ import { AppError, projectCreateSchema } from "@getlayers/shared";
 import { requireAuthContext } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
 import { logEvent, requestContext } from "@/lib/logger";
+import { enforceRateLimit } from "@/lib/rate-limit";
+import { indexProjectCode, provisionProjectWorkspace } from "@/features/studio/workspace-service";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
     const auth = await requireAuthContext();
+    await enforceRateLimit(`projects:list:${auth.orgId}:${auth.userId}`, 120, 60_000);
     const store = getStore();
     const [projects, templates] = await Promise.all([store.listProjects(auth.orgId, true), store.listTemplates()]);
     const templateMap = new Map(templates.map((t) => [t.id, t]));
@@ -28,6 +31,7 @@ export async function POST(request: Request) {
   const { requestId } = requestContext(request);
   try {
     const auth = await requireAuthContext();
+    await enforceRateLimit(`projects:create:${auth.orgId}:${auth.userId}`, 20, 60_000);
     const input = await readJson(request, projectCreateSchema);
     const store = getStore();
     if (await store.isFeatureEnabled("maintenance_mode", false)) {
@@ -39,8 +43,16 @@ export async function POST(request: Request) {
       templateId: input.templateId,
       ...(input.name !== undefined ? { name: input.name } : {}),
     });
-    logEvent("info", "project.created", { requestId, orgId: auth.orgId, userId: auth.userId, projectId: project.id });
-    return jsonOk({ project }, 201);
+    let workspace: Record<string, unknown> | null = null;
+    try {
+      const binding = await provisionProjectWorkspace({ projectId: project.id, orgId: auth.orgId });
+      const index = await indexProjectCode({ projectId: project.id, orgId: auth.orgId });
+      workspace = { sandbox: "ready", bindingId: String(binding.id), providerKey: binding.provider_key, indexVersion: index.indexVersion };
+    } catch {
+      workspace = { sandbox: "failed", retryable: true };
+    }
+    logEvent("info", "project.created", { requestId, orgId: auth.orgId, userId: auth.userId, projectId: project.id, sandbox: workspace.sandbox });
+    return jsonOk({ project, workspace }, 201);
   } catch (error) {
     return handleApiError(error, requestId);
   }

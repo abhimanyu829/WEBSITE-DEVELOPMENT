@@ -62,7 +62,3 @@ export async function POST(request: Request) {
     return handleApiError(error, requestId);
   }
 }
-
-export async function GET(request: Request) {
-  return POST(request);
-}

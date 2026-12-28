@@ -1,3 +1,5 @@
+import { BlockList, isIP } from "node:net";
+
 export interface EgressPolicy {
   defaultDeny: boolean;
   allowedHosts: string[];
@@ -9,93 +11,129 @@ export interface EgressValidation {
   issues: string[];
 }
 
-const PRIVATE_HOST_PATTERNS = [
-  /^localhost$/i,
-  /^127\./,
-  /^10\./,
-  /^192\.168\./,
-  /^172\.(1[6-9]|2\d|3[01])\./,
-  /^169\.254\./,
-  /^0\.0\.0\.0$/,
-  /^\[?::1\]?$/,
-  /^\[?f[cd][0-9a-f]{2}:/i,
-  /^\[?fe80:/i,
-  /metadata\.google\.internal/i,
-  /instance-data/i,
-];
+const BLOCKED_NAMES = new Set([
+  "localhost",
+  "metadata.google.internal",
+  "metadata.azure.com",
+  "metadata",
+  "instance-data",
+]);
+
+const BLOCKED_SUFFIXES = [".localhost", ".local", ".internal", ".localdomain", ".home.arpa"];
+
+const BLOCK_LIST = new BlockList();
+for (const [network, prefix] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.0.2.0", 24],
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["198.51.100.0", 24],
+  ["203.0.113.0", 24],
+  ["224.0.0.0", 4],
+  ["240.0.0.0", 4],
+  ["255.255.255.255", 32],
+] as const) {
+  BLOCK_LIST.addSubnet(network, prefix, "ipv4");
+}
+for (const [network, prefix] of [
+  ["::", 128],
+  ["::1", 128],
+  ["::ffff:0:0", 96],
+  ["64:ff9b::", 96],
+  ["100::", 64],
+  ["2001::", 32],
+  ["2001:2::", 48],
+  ["2001:10::", 28],
+  ["2001:db8::", 32],
+  ["2002::", 16],
+  ["fc00::", 7],
+  ["fe80::", 10],
+  ["ff00::", 8],
+] as const) {
+  BLOCK_LIST.addSubnet(network, prefix, "ipv6");
+}
 
 function parseHostLiteral(raw: string): { host: string; port: string | null } | null {
-  const trimmed = raw.trim().toLowerCase();
-  if (!trimmed) return null;
+  const trimmed = String(raw ?? "").trim().toLowerCase();
+  if (!trimmed || trimmed.length > 253) return null;
+  // Userinfo, whitespace, zone IDs, backslashes and control characters are never valid host entries.
+  if (/[@\s\\/\u0000-\u001f\u007f%]/.test(trimmed)) return null;
   if (trimmed.startsWith("[")) {
     const end = trimmed.indexOf("]");
     if (end < 0) return null;
     const host = trimmed.slice(1, end);
     const rest = trimmed.slice(end + 1);
     if (rest && !/^:\d{1,5}$/.test(rest)) return null;
+    if (rest) {
+      const port = Number(rest.slice(1));
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    }
     return { host, port: rest ? rest.slice(1) : null };
   }
   const colonCount = (trimmed.match(/:/g) ?? []).length;
   if (colonCount === 1) {
     const [host, port] = trimmed.split(":");
     if (!host || !port || !/^\d{1,5}$/.test(port)) return null;
+    const portNumber = Number(port);
+    if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) return null;
     return { host, port };
   }
   if (colonCount > 1) return { host: trimmed, port: null };
   return { host: trimmed, port: null };
 }
 
-function parseIpv4(host: string): [number, number, number, number] | null {
-  if (/^0x[0-9a-f]+$/i.test(host) || /^\d+$/.test(host)) return null; // ambiguous numeric forms rejected elsewhere
+function parseCanonicalIpv4(host: string): string | null {
   const parts = host.split(".");
-  if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p))) return null;
-  const nums = parts.map(Number) as [number, number, number, number];
-  if (nums.some((n) => n > 255)) return null;
-  return nums;
-}
-
-function isBlockedIpv4(octets: [number, number, number, number]): boolean {
-  const [a, b, c] = octets;
-  return (
-    a === 0 || a === 10 || a === 127 ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 192 && b === 0 && c === 0) ||
-    (a === 198 && (b === 18 || b === 19)) ||
-    a >= 224
-  );
-}
-
-function embeddedIpv4FromIpv6(host: string): [number, number, number, number] | null {
-  const dotted = host.match(/^(?:::ffff:|::)(?:0:)*(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/i);
-  if (dotted) return [Number(dotted[1]), Number(dotted[2]), Number(dotted[3]), Number(dotted[4])];
-  const hex = host.match(/^(?:::ffff:|::)(?:0:)*([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
-  if (hex) {
-    const high = parseInt(hex[1]!, 16);
-    const low = parseInt(hex[2]!, 16);
-    return [high >> 8, high & 0xff, low >> 8, low & 0xff];
+  if (parts.length !== 4) return null;
+  for (const part of parts) {
+    // Reject leading-zero/octal forms, hex, signs and empty octets.
+    if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) return null;
+    const value = Number(part);
+    if (value > 255) return null;
   }
-  return null;
+  return parts.join(".");
 }
 
-function isBlockedHostName(host: string): boolean {
-  const normalized = host.replace(/\.+$/, "");
-  if (!normalized) return true;
-  if (normalized === "localhost" || normalized.endsWith(".localhost") || normalized.endsWith(".local") || normalized.endsWith(".internal")) return true;
-  if (normalized === "metadata.google.internal") return true;
-  const ipv4 = parseIpv4(normalized);
-  if (ipv4) return isBlockedIpv4(ipv4);
-  if (/^0x[0-9a-f]+$/i.test(normalized) || /^\d+$/.test(normalized)) return true;
+function isNumericLikeHost(host: string): boolean {
+  return /^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$/i.test(host);
+}
+
+function isBlockedHostName(input: string): boolean {
+  let normalized = String(input ?? "").toLowerCase().replace(/\.+$/, "");
+  if (!normalized || normalized.length > 253) return true;
+  // Strip wildcard prefix for classification; only a leading "*.domain" is permitted.
+  if (normalized.startsWith("*.")) normalized = normalized.slice(2);
+  if (!normalized || normalized.includes("*")) return true;
+  if (BLOCKED_NAMES.has(normalized)) return true;
+  if (BLOCKED_SUFFIXES.some((suffix) => normalized.endsWith(suffix))) return true;
+  if (normalized === "localhost" || normalized.endsWith(".localhost")) return true;
+
   if (normalized.includes(":")) {
-    if (normalized === "::1" || normalized === "::") return true;
-    const mapped = embeddedIpv4FromIpv6(normalized);
-    if (mapped && isBlockedIpv4(mapped)) return true;
-    if (/^(fc|fd|fe80|ff)/i.test(normalized)) return true;
-    if (/^(2001:db8|2001:10|2001:2|64:ff9b|100::|2002:)/i.test(normalized)) return true;
-    return !/^[23][0-9a-f]{3}:/i.test(normalized);
+    if (isIP(normalized) !== 6) return true;
+    return BLOCK_LIST.check(normalized, "ipv6");
   }
+
+  const ipVersion = isIP(normalized);
+  if (ipVersion === 6) return BLOCK_LIST.check(normalized, "ipv6");
+  if (ipVersion === 4) {
+    const canonical = parseCanonicalIpv4(normalized);
+    if (!canonical) return true;
+    return BLOCK_LIST.check(canonical, "ipv4");
+  }
+
+  // Any all-numeric/dotted/hex shorthand is an ambiguous IPv4 literal: reject
+  // instead of letting it resolve as octal/hex/integer shorthand.
+  if (isNumericLikeHost(normalized)) return true;
+
+  // Require a syntactically valid DNS hostname with at least one dot; single-label
+  // names can reach internal services behind the sandbox network boundary.
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(normalized)) return true;
   return false;
 }
 

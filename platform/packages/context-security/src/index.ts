@@ -82,12 +82,15 @@ export function containsSecret(input: string): boolean {
 
 const SENSITIVE_PATH_PATTERNS = [
   /(^|\/)\.env(?:rc|[.\-_].*)?$/i,
-  /(^|\/)secrets(\/|$)/i,
+  /(^|\/)secrets?([.\-_/]|$)/i,
+  /(^|\/)credentials?([.\-_/]|$)/i,
   /(^|\/)\.git(\/|$)/i,
   /(^|\/)\.ssh(\/|$)/i,
-  /(^|\/)\.aws\/(?:config|credentials)$/i,
+  /(^|\/)\.aws(\/|$)/i,
+  /(^|\/)\.gnupg(\/|$)/i,
+  /(^|\/)\.docker\/config\.json$/i,
+  /(^|\/)\.git-credentials$/i,
   /\.(?:pem|key|p12|pfx|jks)([.\-_].*)?$/i,
-  /credentials?([.\-_].*)?$/i,
   /(^|\/)service[-_]?account[^/]*\.json$/i,
   /(^|\/)private[_-]?key([.\-_].*)?$/i,
   /(^|\/)id_(?:rsa|ed25519|ecdsa|dsa)([._-].*)?$/i,

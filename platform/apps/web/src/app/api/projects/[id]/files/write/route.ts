@@ -3,6 +3,7 @@ import { getStore } from "@getlayers/db";
 import { validateProjectPath } from "@getlayers/shared";
 import { requireAuthContext } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
+import { enforceRateLimit } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,7 @@ type Ctx = { params: Promise<{ id: string }> };
 export async function POST(request: Request, ctx: Ctx) {
   try {
     const auth = await requireAuthContext();
+    await enforceRateLimit(`projects:files:write:${auth.orgId}:${auth.userId}`, 30, 60_000);
     const { id } = await ctx.params;
     const input = await readJson(request, schema);
     const store = getStore();

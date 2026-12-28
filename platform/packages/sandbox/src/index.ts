@@ -1,4 +1,4 @@
-import { AppError, validateProjectPath } from "@getlayers/shared";
+import { AppError, validateHtmlDocument, validateProjectPath } from "@getlayers/shared";
 import { readEnv } from "@getlayers/shared/env";
 
 export interface SandboxFile {
@@ -21,13 +21,18 @@ export interface BuildResult {
   durationMs: number;
 }
 
+export interface SandboxOwner {
+  orgId?: string;
+  projectId?: string;
+}
+
 export interface SandboxProvider {
   readonly name: string;
   create(input: { orgId: string; projectId: string; ttlSeconds?: number }): Promise<SandboxHandle>;
-  syncFiles(sandboxId: string, files: SandboxFile[]): Promise<void>;
+  syncFiles(sandboxId: string, files: SandboxFile[], owner?: SandboxOwner): Promise<void>;
   /** Validate / build the current file snapshot inside the isolated runtime. */
-  build(sandboxId: string, files: SandboxFile[]): Promise<BuildResult>;
-  getPreviewUrl(sandboxId: string): Promise<string | null>;
+  build(sandboxId: string, files: SandboxFile[], owner?: SandboxOwner): Promise<BuildResult>;
+  getPreviewUrl(sandboxId: string, owner?: SandboxOwner): Promise<string | null>;
   destroy(sandboxId: string): Promise<void>;
   health(): Promise<{ ok: boolean; detail: string }>;
 }
@@ -59,18 +64,29 @@ export function validateStaticArtifact(files: SandboxFile[]): BuildResult {
   }
   const index = files.find((f) => f.path === "index.html");
   if (!index) {
-    issues.push("Missing index.html entry page.");
+    // Framework projects (Next.js/Vite/Node) are valid without a static index.html.
+    const pkg = files.find((f) => f.path === "package.json");
+    if (pkg) {
+      try {
+        const parsed = JSON.parse(pkg.content) as { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+        const deps = { ...(parsed.dependencies ?? {}), ...(parsed.devDependencies ?? {}) };
+        const hasFramework = Boolean(deps.next || deps.vite || parsed.scripts?.build || parsed.scripts?.dev);
+        if (!hasFramework) issues.push("package.json has no build/dev script or supported framework.");
+        log.push("[build] framework project manifest validated");
+      } catch {
+        issues.push("package.json is not valid JSON.");
+      }
+    } else {
+      issues.push("Missing index.html entry page.");
+    }
   } else {
     const html = index.content;
     log.push(`[build] entry index.html · ${(html.length / 1024).toFixed(1)} KB · ${files.length} file(s)`);
-    if (html.length > MAX_HTML_BYTES) issues.push("index.html exceeds the 1.5 MB limit.");
-    if (!/<html[\s>]/i.test(html) || !/<\/html>/i.test(html)) issues.push("index.html is not a complete HTML document.");
-    if (!/<title>[^<]+<\/title>/i.test(html)) issues.push("index.html is missing a <title> element.");
-    if (!/<meta[^>]+name=["']viewport["']/i.test(html)) issues.push("index.html is missing a responsive viewport meta tag.");
-    if (/<script[^>]+\bsrc\s*=\s*["']https?:/i.test(html)) issues.push("External <script src> is not allowed in generated sites.");
-    if (/<link[^>]+rel=["']stylesheet["'][^>]+href=["']https?:/i.test(html)) issues.push("External stylesheets are not allowed; inline the CSS instead.");
-    if (/javascript\s*:/i.test(html)) issues.push("javascript: URLs are not allowed.");
     log.push(`[build] self-contained check · external scripts blocked · scripts run in opaque origin`);
+  }
+  const htmlFiles = files.filter((f) => /\.html?$/i.test(f.path));
+  for (const htmlFile of htmlFiles) {
+    issues.push(...validateHtmlDocument(htmlFile.path, htmlFile.content, MAX_HTML_BYTES));
   }
   const ok = issues.length === 0;
   log.push(ok ? `[build] verification passed in ${Date.now() - started} ms` : `[build] verification failed with ${issues.length} issue(s)`);
@@ -84,33 +100,67 @@ export function validateStaticArtifact(files: SandboxFile[]): BuildResult {
  */
 export class LocalHtmlSandboxProvider implements SandboxProvider {
   readonly name = "local-html";
-  private readonly handles = new Map<string, { orgId: string; projectId: string; expiresAt: number; files: SandboxFile[] }>();
+  private readonly maxHandles = 100;
+  private readonly handles = new Map<string, { orgId: string; projectId: string; expiresAt: number; files: SandboxFile[]; lastUsed: number }>();
 
-  async create(input: { orgId: string; projectId: string; ttlSeconds?: number }): Promise<SandboxHandle> {
-    const id = `sbx_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
-    const ttl = (input.ttlSeconds ?? 3600) * 1000;
-    this.handles.set(id, { orgId: input.orgId, projectId: input.projectId, expiresAt: Date.now() + ttl, files: [] });
-    return { id, provider: this.name, status: "ready", expiresAt: new Date(Date.now() + ttl).toISOString() };
+  private getLiveHandle(sandboxId: string, owner?: SandboxOwner): { orgId: string; projectId: string; expiresAt: number; files: SandboxFile[]; lastUsed: number } | null {
+    const handle = this.handles.get(sandboxId);
+    if (!handle) return null;
+    if (handle.expiresAt <= Date.now()) {
+      this.handles.delete(sandboxId);
+      return null;
+    }
+    if (owner?.orgId && handle.orgId !== owner.orgId) throw new AppError("FORBIDDEN", "Sandbox does not belong to this workspace.", 403);
+    if (owner?.projectId && handle.projectId !== owner.projectId) throw new AppError("FORBIDDEN", "Sandbox does not belong to this project.", 403);
+    handle.lastUsed = Date.now();
+    return handle;
   }
 
-  async syncFiles(sandboxId: string, files: SandboxFile[]): Promise<void> {
-    const handle = this.handles.get(sandboxId);
+  private pruneHandles(): void {
+    const now = Date.now();
+    for (const [id, handle] of this.handles) {
+      if (handle.expiresAt <= now) this.handles.delete(id);
+    }
+    while (this.handles.size >= this.maxHandles) {
+      let oldestId: string | null = null;
+      let oldest = Number.POSITIVE_INFINITY;
+      for (const [id, handle] of this.handles) {
+        if (handle.lastUsed < oldest) {
+          oldest = handle.lastUsed;
+          oldestId = id;
+        }
+      }
+      if (!oldestId) break;
+      this.handles.delete(oldestId);
+    }
+  }
+
+  async create(input: { orgId: string; projectId: string; ttlSeconds?: number }): Promise<SandboxHandle> {
+    this.pruneHandles();
+    const id = `sbx_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
+    const requestedTtl = Number(input.ttlSeconds ?? 3600);
+    const ttlMs = Math.max(50, Math.min(86_400_000, Number.isFinite(requestedTtl) ? requestedTtl * 1000 : 3_600_000));
+    this.handles.set(id, { orgId: input.orgId, projectId: input.projectId, expiresAt: Date.now() + ttlMs, files: [], lastUsed: Date.now() });
+    return { id, provider: this.name, status: "ready", expiresAt: new Date(Date.now() + ttlMs).toISOString() };
+  }
+
+  async syncFiles(sandboxId: string, files: SandboxFile[], owner?: SandboxOwner): Promise<void> {
+    const handle = this.getLiveHandle(sandboxId, owner);
     if (!handle) throw new AppError("NOT_FOUND", "Sandbox has expired. Re-open the project to provision a new one.", 404);
     handle.files = files.map((f) => ({ ...f }));
   }
 
-  async build(sandboxId: string, files: SandboxFile[]): Promise<BuildResult> {
-    const handle = this.handles.get(sandboxId);
-    if (!handle) {
-      // Stateless verification is safe for static artifacts: nothing is executed.
-      return validateStaticArtifact(files);
-    }
+  async build(sandboxId: string, files: SandboxFile[], owner?: SandboxOwner): Promise<BuildResult> {
+    const handle = this.getLiveHandle(sandboxId, owner);
+    if (!handle) throw new AppError("NOT_FOUND", "Sandbox has expired. Re-open the project to provision a new one.", 404);
     handle.files = files.map((f) => ({ ...f }));
     return validateStaticArtifact(files);
   }
 
-  async getPreviewUrl(sandboxId: string): Promise<string | null> {
-    return this.handles.has(sandboxId) ? `/api/sandbox/${sandboxId}/preview` : null;
+  async getPreviewUrl(sandboxId: string, owner?: SandboxOwner): Promise<string | null> {
+    const handle = this.getLiveHandle(sandboxId, owner);
+    if (!handle) throw new AppError("NOT_FOUND", "Sandbox has expired. Re-open the project to provision a new one.", 404);
+    return `/api/sandbox/${encodeURIComponent(sandboxId)}/preview`;
   }
 
   async destroy(sandboxId: string): Promise<void> {
@@ -137,6 +187,13 @@ export class RemoteSandboxProvider implements SandboxProvider {
     this.name = name;
   }
 
+  private sandboxPath(sandboxId: string, suffix: string): string {
+    if (typeof sandboxId !== "string" || !/^[a-zA-Z0-9_-]{4,64}$/.test(sandboxId)) {
+      throw new AppError("VALIDATION_ERROR", "Invalid sandbox identifier.", 400);
+    }
+    return `/sandboxes/${encodeURIComponent(sandboxId)}${suffix}`;
+  }
+
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
     const response = await fetch(`${this.baseUrl.replace(/\/$/, "")}${path}`, {
       ...init,
@@ -152,21 +209,21 @@ export class RemoteSandboxProvider implements SandboxProvider {
   }
 
   async syncFiles(sandboxId: string, files: SandboxFile[]): Promise<void> {
-    await this.request(`/sandboxes/${sandboxId}/files`, { method: "PUT", body: JSON.stringify({ files }) });
+    await this.request(this.sandboxPath(sandboxId, "/files"), { method: "PUT", body: JSON.stringify({ files }) });
   }
 
   async build(sandboxId: string, files: SandboxFile[]): Promise<BuildResult> {
     await this.syncFiles(sandboxId, files);
-    return this.request<BuildResult>(`/sandboxes/${sandboxId}/build`, { method: "POST", body: JSON.stringify({ command: "build" }) });
+    return this.request<BuildResult>(this.sandboxPath(sandboxId, "/build"), { method: "POST", body: JSON.stringify({ command: "build" }) });
   }
 
   async getPreviewUrl(sandboxId: string): Promise<string | null> {
-    const data = await this.request<{ url: string | null }>(`/sandboxes/${sandboxId}/preview`, { method: "POST" });
+    const data = await this.request<{ url: string | null }>(this.sandboxPath(sandboxId, "/preview"), { method: "POST" });
     return data.url;
   }
 
   async destroy(sandboxId: string): Promise<void> {
-    await this.request(`/sandboxes/${sandboxId}`, { method: "DELETE" });
+    await this.request(this.sandboxPath(sandboxId, ""), { method: "DELETE" });
   }
 
   async health(): Promise<{ ok: boolean; detail: string }> {

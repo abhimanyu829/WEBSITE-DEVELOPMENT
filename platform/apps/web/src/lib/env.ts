@@ -116,6 +116,9 @@ const webEnvSchema = z
     BILLING_EMAIL_WEBHOOK_TOKEN: optionalString,
     BILLING_EMAIL_FROM: optionalString,
 
+    // Studio sandbox auto-recovery (Phases 45-52; default true)
+    STUDIO_SANDBOX_AUTORECOVERY: optionalBoolFlag,
+
     // Observability
     LOG_LEVEL: z.preprocess(emptyToUndefined, z.enum(["debug", "info", "warn", "error"]).default("info")),
     SERVICE_NAME: z.preprocess(emptyToUndefined, z.string().default("getlayers-web")),
@@ -229,6 +232,7 @@ const webEnvSchema = z
       billingEmailWebhookUrl: value.BILLING_EMAIL_WEBHOOK_URL,
       billingEmailWebhookToken: value.BILLING_EMAIL_WEBHOOK_TOKEN,
       billingEmailFrom: value.BILLING_EMAIL_FROM,
+      studioSandboxAutorecovery: value.STUDIO_SANDBOX_AUTORECOVERY,
       logLevel: value.LOG_LEVEL,
       serviceName: value.SERVICE_NAME,
       sentryDsn: value.SENTRY_DSN,

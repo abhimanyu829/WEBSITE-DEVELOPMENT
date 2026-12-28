@@ -264,6 +264,21 @@ importers:
       '@getlayers/skills-registry':
         specifier: workspace:*
         version: link:../../packages/skills-registry
+      '@getlayers/studio-agent':
+        specifier: workspace:*
+        version: link:../../packages/studio-agent
+      '@getlayers/studio-code-intel':
+        specifier: workspace:*
+        version: link:../../packages/studio-code-intel
+      '@getlayers/studio-testing':
+        specifier: workspace:*
+        version: link:../../packages/studio-testing
+      '@getlayers/studio-vision':
+        specifier: workspace:*
+        version: link:../../packages/studio-vision
+      '@getlayers/studio-workspace':
+        specifier: workspace:*
+        version: link:../../packages/studio-workspace
       '@getlayers/subdomains':
         specifier: workspace:*
         version: link:../../packages/subdomains
@@ -526,6 +541,9 @@ importers:
 
   packages/ai:
     dependencies:
+      '@getlayers/context-security':
+        specifier: workspace:*
+        version: link:../context-security
       '@getlayers/shared':
         specifier: workspace:*
         version: link:../shared
@@ -1086,6 +1104,140 @@ importers:
       zod:
         specifier: 'catalog:'
         version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.8
+      eslint:
+        specifier: 'catalog:'
+        version: 10.17.0(jiti@2.7.0)
+      rimraf:
+        specifier: 'catalog:'
+        version: 6.1.6
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@7.3.8(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16))
+
+  packages/studio-agent:
+    dependencies:
+      '@getlayers/ai':
+        specifier: workspace:*
+        version: link:../ai
+      '@getlayers/shared':
+        specifier: workspace:*
+        version: link:../shared
+      '@getlayers/studio-code-intel':
+        specifier: workspace:*
+        version: link:../studio-code-intel
+      '@getlayers/studio-testing':
+        specifier: workspace:*
+        version: link:../studio-testing
+      '@getlayers/studio-vision':
+        specifier: workspace:*
+        version: link:../studio-vision
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.8
+      eslint:
+        specifier: 'catalog:'
+        version: 10.17.0(jiti@2.7.0)
+      rimraf:
+        specifier: 'catalog:'
+        version: 6.1.6
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@7.3.8(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16))
+
+  packages/studio-code-intel:
+    dependencies:
+      '@getlayers/context-security':
+        specifier: workspace:*
+        version: link:../context-security
+      '@getlayers/shared':
+        specifier: workspace:*
+        version: link:../shared
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.8
+      eslint:
+        specifier: 'catalog:'
+        version: 10.17.0(jiti@2.7.0)
+      rimraf:
+        specifier: 'catalog:'
+        version: 6.1.6
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@7.3.8(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16))
+
+  packages/studio-testing:
+    dependencies:
+      '@getlayers/context-security':
+        specifier: workspace:*
+        version: link:../context-security
+      '@getlayers/shared':
+        specifier: workspace:*
+        version: link:../shared
+      '@getlayers/studio-vision':
+        specifier: workspace:*
+        version: link:../studio-vision
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.8
+      eslint:
+        specifier: 'catalog:'
+        version: 10.17.0(jiti@2.7.0)
+      rimraf:
+        specifier: 'catalog:'
+        version: 6.1.6
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@7.3.8(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16))
+
+  packages/studio-vision:
+    dependencies:
+      '@getlayers/shared':
+        specifier: workspace:*
+        version: link:../shared
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.8
+      eslint:
+        specifier: 'catalog:'
+        version: 10.17.0(jiti@2.7.0)
+      rimraf:
+        specifier: 'catalog:'
+        version: 6.1.6
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@7.3.8(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16))
+
+  packages/studio-workspace:
+    dependencies:
+      '@getlayers/context-security':
+        specifier: workspace:*
+        version: link:../context-security
+      '@getlayers/shared':
+        specifier: workspace:*
+        version: link:../shared
     devDependencies:
       '@types/node':
         specifier: 'catalog:'

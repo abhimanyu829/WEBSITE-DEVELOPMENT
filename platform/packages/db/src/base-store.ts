@@ -102,6 +102,19 @@ export interface ChangedFile {
  */
 export abstract class BaseStore extends BasePrimitives {
   abstract readonly backend: "local" | "supabase";
+  private readonly entitlementLocks = new Map<string, Promise<void>>();
+
+  private async withEntitlementLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prior = this.entitlementLocks.get(key) ?? Promise.resolve();
+    const chained = prior.catch(() => undefined).then(fn);
+    const settled = chained.then(() => undefined, () => undefined);
+    this.entitlementLocks.set(key, settled);
+    try {
+      return await chained;
+    } finally {
+      if (this.entitlementLocks.get(key) === settled) this.entitlementLocks.delete(key);
+    }
+  }
 
   async list<T = AnyRow>(table: string, filter: Filter = {}, options: ListOptions = {}): Promise<T[]> {
     let rows = await this.select(table, filter);
@@ -395,18 +408,42 @@ export abstract class BaseStore extends BasePrimitives {
   }
 
   async consumeEntitlement(orgId: string, feature: FeatureKey, amount = 1): Promise<EntitlementRow> {
-    const row = await this.checkEntitlement(orgId, feature, amount);
-    if (BOOLEAN_FEATURES.has(feature)) return row;
+    if (BOOLEAN_FEATURES.has(feature)) return this.checkEntitlement(orgId, feature, amount);
     if (feature === "project_limit") {
-      await this.syncProjectUsage(orgId);
-      return this.checkEntitlement(orgId, feature, 0);
+      return this.withEntitlementLock(`${orgId}:${feature}`, async () => {
+        await this.checkEntitlement(orgId, feature, amount);
+        await this.syncProjectUsage(orgId);
+        return this.checkEntitlement(orgId, feature, 0);
+      });
     }
-    const updated = await this.update<EntitlementRow>(
-      "entitlements",
-      { org_id: orgId, feature },
-      { used_value: Number(row.used_value) + amount, updated_at: nowIso() },
-    );
-    return updated[0] ?? row;
+    return this.withEntitlementLock(`${orgId}:${feature}`, async () => {
+      const row = await this.checkEntitlement(orgId, feature, amount);
+      const updated = await this.update<EntitlementRow>(
+        "entitlements",
+        { org_id: orgId, feature },
+        { used_value: Number(row.used_value) + amount, updated_at: nowIso() },
+      );
+      return updated[0] ?? row;
+    });
+  }
+
+  /** Refunds a previously reserved entitlement atomically without ever going below zero. */
+  async refundEntitlement(orgId: string, feature: FeatureKey, amount = 1): Promise<EntitlementRow> {
+    if (!Number.isFinite(amount) || amount <= 0) throw new AppError("VALIDATION_ERROR", "Refund amount must be positive.", 400);
+    await this.requireOrg(orgId);
+    const existing = await this.getOne<EntitlementRow>("entitlements", { org_id: orgId, feature });
+    if (!existing) throw new AppError("ENTITLEMENT_REQUIRED", `${FEATURE_LABELS[feature] ?? feature} is not enabled for this workspace.`, 402);
+    if (BOOLEAN_FEATURES.has(feature) || feature === "project_limit") return existing;
+    return this.withEntitlementLock(`${orgId}:${feature}`, async () => {
+      const current = (await this.getOne<EntitlementRow>("entitlements", { org_id: orgId, feature })) ?? existing;
+      const nextUsed = Math.max(0, Number(current.used_value) - Math.trunc(amount));
+      const updated = await this.update<EntitlementRow>(
+        "entitlements",
+        { org_id: orgId, feature },
+        { used_value: nextUsed, updated_at: nowIso() },
+      );
+      return updated[0] ?? { ...current, used_value: nextUsed };
+    });
   }
 
   async syncProjectUsage(orgId: string): Promise<void> {

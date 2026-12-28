@@ -1,13 +1,13 @@
 import { AppError } from "@getlayers/shared";
 
-const SHELL_METACHARACTERS = /[;&|`$><\n\r(){}[\]\\]/;
+const SHELL_METACHARACTERS = /[;&|`$><\n\r(){}[\]\\*?~#]/;
 const ALLOWED: Array<{ program: string; subcommands: string[] }> = [
-  { program: "npm", subcommands: ["ci", "install", "run", "test", "exec"] },
-  { program: "pnpm", subcommands: ["install", "add", "remove", "run", "test", "exec", "build", "lint", "typecheck"] },
-  { program: "yarn", subcommands: ["install", "add", "remove", "run", "test", "build", "lint", "typecheck"] },
-  { program: "node", subcommands: ["--test", "--version"] },
+  { program: "npm", subcommands: ["run", "test"] },
+  { program: "pnpm", subcommands: ["run", "test", "build", "lint", "typecheck", "check-types"] },
+  { program: "yarn", subcommands: ["run", "test", "build", "lint", "typecheck"] },
+  { program: "node", subcommands: ["--test"] },
 ];
-const BLOCKED_NODE_FLAGS = /^(?:-e|--eval|-p|--print|-c|--check|--import|--loader|--experimental-loader|--require|-r)$/;
+const BLOCKED_NODE_FLAGS = /^(?:-e|--eval|-p|--print|-c|--check|--import|--loader|--experimental-loader|--require|-r)(?:=|$)/i;
 
 /**
  * Parses a command that an AI tool wants to run inside a sandbox. Arbitrary
@@ -33,11 +33,14 @@ export function parseAllowedCommand(command: string): string[] {
       throw new AppError("FORBIDDEN", `${program} script "${script}" is not allowlisted in the sandbox.`, 403);
     }
   }
-  if (program === "node" && argv.slice(2).some((arg) => BLOCKED_NODE_FLAGS.test(arg))) {
-    throw new AppError("FORBIDDEN", "Inline node evaluation flags are not allowed.", 403);
+  if (program === "node") {
+    if (sub !== "--test") throw new AppError("FORBIDDEN", "Only node --test is allowlisted for node.", 403);
+    if (argv.slice(2).some((arg) => BLOCKED_NODE_FLAGS.test(arg) || arg.startsWith("-"))) {
+      throw new AppError("FORBIDDEN", "Inline node evaluation/require/import flags are not allowed.", 403);
+    }
   }
   for (const arg of argv.slice(1)) {
-    if (arg.startsWith("/") || arg.includes("..") || /^[a-zA-Z]:/.test(arg) || /["'`]/.test(arg)) {
+    if (arg.startsWith("/") || arg.includes("..") || /^[a-zA-Z]:/.test(arg) || /["'`*?~#]/.test(arg)) {
       throw new AppError("FORBIDDEN", "Unsafe arguments are not allowed in sandbox commands.", 403);
     }
   }

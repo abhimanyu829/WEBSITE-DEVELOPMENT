@@ -48,6 +48,9 @@ const JOB_HANDLERS: Record<WorkerJobName, (job: { id?: string | undefined; name:
   "admin-access-attempts-cleanup": (job) => runCronJob(job, JOB_ENDPOINTS["admin-access-attempts-cleanup"]),
   "invoice-retry": (job) => runCronJob(job, JOB_ENDPOINTS["invoice-retry"]),
   "invoice-reconcile": (job) => runCronJob(job, JOB_ENDPOINTS["invoice-reconcile"]),
+  "studio-sandbox-provision": (job) => runCronJob(job, JOB_ENDPOINTS["studio-sandbox-provision"]),
+  "studio-index-rebuild": (job) => runCronJob(job, JOB_ENDPOINTS["studio-index-rebuild"]),
+  "studio-sandbox-heartbeat": (job) => runCronJob(job, JOB_ENDPOINTS["studio-sandbox-heartbeat"]),
 };
 
 async function runCronJob(job: { id?: string | undefined; name: string }, endpoint: string): Promise<unknown> {

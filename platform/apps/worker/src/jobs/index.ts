@@ -7,8 +7,12 @@ import { customProviderHealthJob } from "./custom-provider-health";
 import { adminAccessAttemptsCleanupJob } from "./admin-access-attempts-cleanup";
 import { invoiceRetryJob } from "./invoice-retry";
 import { invoiceReconcileJob } from "./invoice-reconcile";
+import { provisionSandboxOnProjectCreateJob } from "./provision-sandbox-on-project-create";
+import { rebuildIndexOnFileChangeJob } from "./rebuild-index-on-file-change";
+import { sandboxHeartbeatKeepaliveJob } from "./sandbox-heartbeat-keepalive";
 
 export const INVOICE_JOB_MODULES = [invoiceRetryJob, invoiceReconcileJob] as const;
+export const STUDIO_JOB_MODULES = [provisionSandboxOnProjectCreateJob, rebuildIndexOnFileChangeJob, sandboxHeartbeatKeepaliveJob] as const;
 
 export const PRODUCTION_UPGRADE_JOB_MODULES = [
   sandboxAdapterHealthJob,
@@ -19,6 +23,7 @@ export const PRODUCTION_UPGRADE_JOB_MODULES = [
   customProviderHealthJob,
   adminAccessAttemptsCleanupJob,
   ...INVOICE_JOB_MODULES,
+  ...STUDIO_JOB_MODULES,
 ] as const;
 
 export const PRODUCTION_UPGRADE_JOB_ENDPOINTS = {
@@ -31,6 +36,9 @@ export const PRODUCTION_UPGRADE_JOB_ENDPOINTS = {
   "admin-access-attempts-cleanup": adminAccessAttemptsCleanupJob.endpoint,
   "invoice-retry": invoiceRetryJob.endpoint,
   "invoice-reconcile": invoiceReconcileJob.endpoint,
+  "studio-sandbox-provision": provisionSandboxOnProjectCreateJob.endpoint,
+  "studio-index-rebuild": rebuildIndexOnFileChangeJob.endpoint,
+  "studio-sandbox-heartbeat": sandboxHeartbeatKeepaliveJob.endpoint,
 } as const;
 
-export { sandboxAdapterHealthJob, serverHealthPollJob, tunnelHealthCheckJob, subdomainTunnelSyncJob, loadBalancerRebalanceJob, customProviderHealthJob, adminAccessAttemptsCleanupJob, invoiceRetryJob, invoiceReconcileJob };
+export { sandboxAdapterHealthJob, serverHealthPollJob, tunnelHealthCheckJob, subdomainTunnelSyncJob, loadBalancerRebalanceJob, customProviderHealthJob, adminAccessAttemptsCleanupJob, invoiceRetryJob, invoiceReconcileJob, provisionSandboxOnProjectCreateJob, rebuildIndexOnFileChangeJob, sandboxHeartbeatKeepaliveJob };

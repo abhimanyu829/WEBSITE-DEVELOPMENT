@@ -17,6 +17,7 @@
     "clean": "rimraf dist"
   },
   "dependencies": {
+    "@getlayers/context-security": "workspace:*",
     "@getlayers/shared": "workspace:*",
     "zod": "catalog:"
   },

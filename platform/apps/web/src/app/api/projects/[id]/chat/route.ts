@@ -1,4 +1,5 @@
 import { chatRequestSchema } from "@getlayers/shared";
+import { isSensitivePath } from "@getlayers/context-security";
 import { requireAuthContext } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
 import { logEvent, requestContext } from "@/lib/logger";
@@ -35,6 +36,12 @@ export async function POST(request: Request, ctx: Ctx) {
       tokensIn: result.run.token_input,
       tokensOut: result.run.token_output,
     });
+    const safeChanged = result.changed
+      .filter((file) => !isSensitivePath(file.path))
+      .map((file) => ({ path: file.path, op: file.op, summary: file.summary }));
+    const safeFiles = result.files
+      .filter((file) => !isSensitivePath(file.path))
+      .map((file) => ({ path: file.path, version: file.version, updated_at: file.updated_at, bytes: file.bytes }));
     return jsonOk({
       run: {
         id: result.run.id,
@@ -45,11 +52,12 @@ export async function POST(request: Request, ctx: Ctx) {
       },
       userMessage: result.userMessage,
       assistantMessage: result.assistantMessage,
-      changed: result.changed,
-      files: result.files.map((f) => ({ path: f.path, version: f.version, updated_at: f.updated_at })),
+      changed: safeChanged,
+      files: safeFiles,
       model: result.model,
       project: result.project,
       idempotent: result.idempotent,
+      agent: result.agent ?? null,
     });
   } catch (error) {
     return handleApiError(error, requestId);

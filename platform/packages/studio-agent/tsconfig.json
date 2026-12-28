@@ -1,0 +1,13 @@
+{
+  "extends": "../config/tsconfig.base.json",
+  "compilerOptions": { "outDir": "dist", "rootDir": "src", "types": ["node"] },
+  "references": [
+    { "path": "../shared" },
+    { "path": "../ai" },
+    { "path": "../studio-code-intel" },
+    { "path": "../studio-vision" },
+    { "path": "../studio-testing" }
+  ],
+  "include": ["src"],
+  "exclude": ["src/__tests__"]
+}

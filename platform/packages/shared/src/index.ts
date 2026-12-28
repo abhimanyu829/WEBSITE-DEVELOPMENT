@@ -5,3 +5,4 @@ export * from "./types";
 export * from "./schemas";
 export * from "./result";
 export * from "./domain";
+export * from "./html-safety";
