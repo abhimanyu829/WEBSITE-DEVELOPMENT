@@ -1,4 +1,5 @@
 import { aiEditPlanSchema, AppError, type AiEditPlan, type AiModelConfigRow } from "@getlayers/shared";
+import { buildCodebaseIndex } from "./codebase-index";
 import { planWithLocalEngine, type FileLike } from "./local-engine";
 import { wrapUntrusted } from "./prompt-injection-guard";
 
@@ -78,11 +79,13 @@ Rules:
 export function buildMessages(input: { config: AiModelConfigRow; prompt: string; files: FileLike[]; history?: ChatTurn[] }) {
   const system = `${BASE_SYSTEM_PROMPT}${input.config.system_prompt ? `\n\nADMIN INSTRUCTIONS:\n${input.config.system_prompt}` : ""}`;
   const budget = Math.max(6000, Math.min(2_000_000, input.config.max_tokens_per_run * 4));
+  const codebaseIndex = wrapUntrusted("BACKEND CODEBASE INDEX", buildCodebaseIndex(input.files), 6_000);
   const rawFiles = input.files
+    .filter((f) => !(f.content.length > 120_000 && /\.(mjs|min\.js|map)$/i.test(f.path)))
     .map((f) => `--- FILE: ${f.path} ---\n${f.content.slice(0, 600_000)}`)
     .join("\n\n")
     .slice(0, Math.min(budget, 1_500_000));
-  const fileBlocks = wrapUntrusted("CURRENT PROJECT FILES", rawFiles, 1_500_000);
+  const fileBlocks = `${codebaseIndex}\n\n${wrapUntrusted("CURRENT PROJECT FILES", rawFiles, 1_500_000)}`;
   const rawHistory = (input.history ?? [])
     .slice(-8)
     .map((t) => `${t.role.toUpperCase()}: ${t.content}`)
