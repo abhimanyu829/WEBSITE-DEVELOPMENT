@@ -52,15 +52,15 @@ function cleanPhrase(value: string | undefined): string | null {
 }
 
 export function parseRenameIntent(promptRaw: string): { from: string; to: string } | null {
-  const prompt = promptRaw.trim();
+  const prompt = promptRaw.trim().replace(/^(?:(?:ok|okay|hey|hi|please|listen|can you|could you)\s+)+/i, "");
   const patterns = [
-    /(?:make\s+changes?(?:\s+(?:to|in|of))?|change|update|rename|replace|switch)\s+(?:the\s+)?(?:(?:brand|site|website|company|project|app|template)\s+)?(?:name\s+(?:of|from)\s+)?["'\u2018\u2019\u201c\u201d]?([A-Za-z0-9][A-Za-z0-9 ._-]{1,40}?)["'\u2018\u2019\u201c\u201d]?\s+(?:to|with|into|as|by)\s+(?:other\s+|another\s+|new\s+|the\s+)?["'\u2018\u2019\u201c\u201d]?([A-Za-z0-9][A-Za-z0-9 ._-]{1,50}?)["'\u2018\u2019\u201c\u201d]?(?=$|[.!?,;]|(?:\s+and\s+))/i,
-    /(?:change|update|rename)\s+["'\u2018\u2019\u201c\u201d]?([A-Za-z0-9][A-Za-z0-9 ._-]{1,40}?)["'\u2018\u2019\u201c\u201d]?\s+(?:name|title|brand)\s+(?:to|into|as)\s+(?:other\s+|another\s+|new\s+|the\s+)?["'\u2018\u2019\u201c\u201d]?([A-Za-z0-9][A-Za-z0-9 ._-]{1,50}?)["'\u2018\u2019\u201c\u201d]?(?=$|[.!?,;]|(?:\s+and\s+))/i,
+    /(?:make\s+changes?(?:\s+(?:to|in|of))?|change|update|rename|replace|switch)\s+(?:the\s+)?(?:(?:brand|site|website|company|project|app|template)\s+)?(?:name\s+(?:of|from)\s+(?:the\s+)?)?["'\u2018\u2019\u201c\u201d]?([A-Za-z0-9][A-Za-z0-9 ._-]{1,40}?)["'\u2018\u2019\u201c\u201d]?\s+(?:to|with|into|as|by)\s+(?:other\s+|another\s+|new\s+|the\s+)?["'\u2018\u2019\u201c\u201d]?([A-Za-z0-9][A-Za-z0-9 ._-]{1,50}?)["'\u2018\u2019\u201c\u201d]?(?=$|[\r\n.!?,;]|(?:\s+and\s+))/i,
+    /(?:change|update|rename)\s+(?:the\s+)?["'\u2018\u2019\u201c\u201d]?([A-Za-z0-9][A-Za-z0-9 ._-]{1,40}?)["'\u2018\u2019\u201c\u201d]?\s+(?:name|title|brand)\s+(?:to|into|as)\s+(?:other\s+|another\s+|new\s+|the\s+)?["'\u2018\u2019\u201c\u201d]?([A-Za-z0-9][A-Za-z0-9 ._-]{1,50}?)["'\u2018\u2019\u201c\u201d]?(?=$|[\r\n.!?,;]|(?:\s+and\s+))/i,
   ];
   for (const re of patterns) {
     const m = re.exec(prompt);
-    const from = cleanPhrase(m?.[1]);
-    const to = cleanPhrase(m?.[2]);
+    const from = cleanPhrase(m?.[1])?.replace(/^(?:the|a|an)\s+/i, "").trim() ?? null;
+    const to = cleanPhrase(m?.[2])?.replace(/^(?:the|a|an)\s+/i, "").trim() ?? null;
     if (!from || !to) continue;
     if (/^(the|a|an|this|that|my|our|your|its)$/i.test(from)) continue;
     if (/^(accent|background|color|colour|theme|headline|title|subheadline|subtitle|button|cta|font|corner|radius|mode|white|black|dark|light)$/i.test(from)) continue;

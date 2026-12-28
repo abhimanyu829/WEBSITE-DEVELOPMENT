@@ -322,50 +322,73 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
     let actionFailure: string | null = null;
 
     if (input.modelPlanner) {
-      let plannerOutput: StudioModelPlannerOutput;
-      try {
-        const safeModelFiles = ctx.files.filter((file) => !isSensitivePath(file.path));
-        plannerOutput = await input.modelPlanner({
-          contextText: context.contextText,
+      // On retry after a failed rename verification, run deterministic multi-file rename
+      // (covers index.html, site.json, and compiled assets/js/*.mjs chunks the LLM may not see).
+      if (attempt > 0 && deterministicIntent.rename && /text missing|old text still visible|search text was not found/i.test(feedback ?? "")) {
+        const fallbackPlan = planDeterministicStudioEdit({
           prompt: input.prompt,
-          files: safeModelFiles,
+          files: ctx.files,
+          taskType,
+          projectType,
           allowedBackend,
           attempt,
-          feedback,
-          tools: STUDIO_TOOL_NAMES,
         });
-        const rawInput = Number(plannerOutput.tokenInput ?? 0);
-        const rawOutput = Number(plannerOutput.tokenOutput ?? 0);
-        const rawCost = Number(plannerOutput.costEstimate ?? 0);
-        const inputTokens = Number.isFinite(rawInput) ? Math.max(0, Math.min(10_000_000, rawInput)) : 0;
-        const outputTokens = Number.isFinite(rawOutput) ? Math.max(0, Math.min(10_000_000, rawOutput)) : 0;
-        const cost = Number.isFinite(rawCost) ? Math.max(0, Math.min(1000, rawCost)) : 0;
-        tokenUsage.input += inputTokens;
-        tokenUsage.output += outputTokens;
-        tokenUsage.cost += cost;
-      } catch (error) {
-        if (error instanceof AppError && (error.code === "MODEL_NOT_AVAILABLE" || error.code === "FEATURE_RESTRICTED" || error.code === "ENTITLEMENT_REQUIRED" || error.code === "PROVIDER_NOT_CONFIGURED")) {
-          throw error;
+        if (fallbackPlan.actions.length > 0) {
+          actionsToRun = fallbackPlan.actions;
+          planSummary = fallbackPlan.summary || planSummary;
         }
-        const raw = error instanceof Error ? error.message : "Model planner failed.";
-        feedback = /provider|sandbox|returned \d{3}/i.test(raw) ? "Model planner was temporarily unavailable. Retry." : raw.slice(0, 400);
-        await setStage("retrying", "failed", feedback);
-        continue;
       }
-      try {
-        const parsed = parseSmallModelResponse(plannerOutput.text);
-        planSummary = parsed.summary || planSummary;
-        actionsToRun = parsed.actions;
-      } catch (error) {
-        feedback = retryFeedbackForError(error);
-        await recordTool({ tool: "protocol_parse", ok: false, errorCode: error instanceof SmallModelProtocolError ? error.code : "PROTOCOL_ERROR", summary: feedback, attempt });
-        await setStage("retrying", "completed", `Model protocol retry: ${feedback}`);
-        continue;
+      let plannerOutput: StudioModelPlannerOutput | null = null;
+      if (actionsToRun.length === 0) {
+        try {
+          const safeModelFiles = ctx.files.filter((file) => !isSensitivePath(file.path));
+          plannerOutput = await input.modelPlanner({
+            contextText: context.contextText,
+            prompt: input.prompt,
+            files: safeModelFiles,
+            allowedBackend,
+            attempt,
+            feedback,
+            tools: STUDIO_TOOL_NAMES,
+          });
+          const rawInput = Number(plannerOutput.tokenInput ?? 0);
+          const rawOutput = Number(plannerOutput.tokenOutput ?? 0);
+          const rawCost = Number(plannerOutput.costEstimate ?? 0);
+          const inputTokens = Number.isFinite(rawInput) ? Math.max(0, Math.min(10_000_000, rawInput)) : 0;
+          const outputTokens = Number.isFinite(rawOutput) ? Math.max(0, Math.min(10_000_000, rawOutput)) : 0;
+          const cost = Number.isFinite(rawCost) ? Math.max(0, Math.min(1000, rawCost)) : 0;
+          tokenUsage.input += inputTokens;
+          tokenUsage.output += outputTokens;
+          tokenUsage.cost += cost;
+        } catch (error) {
+          if (error instanceof AppError && (error.code === "MODEL_NOT_AVAILABLE" || error.code === "FEATURE_RESTRICTED" || error.code === "ENTITLEMENT_REQUIRED" || error.code === "PROVIDER_NOT_CONFIGURED")) {
+            throw error;
+          }
+          const raw = error instanceof Error ? error.message : "Model planner failed.";
+          feedback = /provider|sandbox|returned \d{3}/i.test(raw) ? "Model planner was temporarily unavailable. Retry." : raw.slice(0, 400);
+          await setStage("retrying", "failed", feedback);
+          continue;
+        }
+        try {
+          const parsed = parseSmallModelResponse(plannerOutput.text);
+          planSummary = parsed.summary || planSummary;
+          actionsToRun = parsed.actions;
+        } catch (error) {
+          feedback = retryFeedbackForError(error);
+          await recordTool({ tool: "protocol_parse", ok: false, errorCode: error instanceof SmallModelProtocolError ? error.code : "PROTOCOL_ERROR", summary: feedback, attempt });
+          await setStage("retrying", "completed", `Model protocol retry: ${feedback}`);
+          continue;
+        }
       }
       if (actionsToRun.length === 0 && (baseOptions.expectedTexts.length > 0 || baseOptions.expectDarkBackground || baseOptions.expectAbout)) {
-        feedback = "No actions were returned. Return strict JSON actions using grep/read_file/write_patch/write_file.";
-        await setStage("retrying", "completed", "Model returned no actions; requesting corrected JSON tool calls.");
-        continue;
+        if (deterministicIntent.actions.length > 0) {
+          actionsToRun = deterministicIntent.actions;
+          planSummary = deterministicIntent.summary || planSummary;
+        } else {
+          feedback = "No actions were returned. Return strict JSON actions using grep/read_file/write_patch/write_file.";
+          await setStage("retrying", "completed", "Model returned no actions; requesting corrected JSON tool calls.");
+          continue;
+        }
       }
     } else {
       const plan = planDeterministicStudioEdit({
