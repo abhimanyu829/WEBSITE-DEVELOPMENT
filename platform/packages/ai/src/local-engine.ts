@@ -380,7 +380,7 @@ export function planWithLocalEngine(input: { prompt: string; files: FileLike[] }
           ? `html, body { background-color: ${colorChoice.value} !important; }`
           : colorChoice.variable === "--ink"
             ? `html, body { color: ${colorChoice.value} !important; }`
-            : `:root { ${colorChoice.variable}: ${colorChoice.value} !important; } a, [class*="btn"], [class*="cta"], button[type="submit"], [class*="accent"] { background-color: ${colorChoice.value} !important; border-color: ${colorChoice.value} !important; } ::selection { background: ${colorChoice.value} !important; color: #fff !important; }`;
+            : `:root { ${colorChoice.variable}: ${colorChoice.value} !important; } [class*="btn"], [class*="cta"], button[type="submit"], [class*="accent"] { background-color: ${colorChoice.value} !important; border-color: ${colorChoice.value} !important; } a:hover { color: ${colorChoice.value} !important; } ::selection { background: ${colorChoice.value} !important; color: #fff !important; }`;
       apply(upsertThemeRule(html, rule, colorChoice.variable), `Set ${colorChoice.label} override to ${colorChoice.value}`, `set the ${colorChoice.label} to ${colorChoice.value}`);
     }
   }
