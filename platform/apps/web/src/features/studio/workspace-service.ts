@@ -278,7 +278,26 @@ export async function indexProjectCode(input: {
     symbols: index.symbols,
     file_hashes: index.fileHashes,
     repo_map: index.repoMap,
-    metadata: { projectType: index.projectType, sourceFileCount: index.sourceFiles.length, compiledFileCount: index.compiledFiles.length },
+    metadata: {
+      projectType: index.projectType,
+      sourceFileCount: index.sourceFiles.length,
+      compiledFileCount: index.compiledFiles.length,
+      sourceFiles: index.sourceFiles,
+      compiledFiles: index.compiledFiles,
+      ast: index.ast,
+      dependencyGraph: index.dependencyGraph,
+      components: index.components,
+      layouts: index.layouts,
+      stylesheets: index.stylesheets,
+      designTokens: index.designTokens,
+      databaseModels: index.databaseModels,
+      migrations: index.migrations,
+      testFiles: index.testFiles,
+      envRequirements: index.envRequirements,
+      configFiles: index.configFiles,
+      authFiles: index.authFiles,
+      backendFiles: index.backendFiles,
+    },
   });
   const existingHashes = await db.list<Record<string, unknown>>("project_file_hashes", { project_id: input.projectId });
   const existingByPath = new Map(existingHashes.map((r) => [String(r.path), r]));

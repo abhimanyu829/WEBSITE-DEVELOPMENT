@@ -409,6 +409,17 @@ export function planWithLocalEngine(input: { prompt: string; files: FileLike[] }
     if (!ok) apply(replaceFirstTagText(html, "h1", headline), "Update first H1 headline", `changed the main heading to “${headline}”`);
   }
 
+  // Document title (e.g. "Change the title to Abhibhi")
+  const titleValue = extractValue(prompt, [verbFieldPattern("title"), fieldPattern("title")]);
+  if (titleValue) {
+    const titleMatch = /<title\b[^>]*>[\s\S]*?<\/title>/i.exec(html);
+    if (titleMatch) {
+      const search = titleMatch[0];
+      const replace = `<title>${escapeHtml(titleValue)}</title>`;
+      if (search !== replace) apply({ next: html.split(search).join(replace), search, replace }, "Update document title", `changed the page title to “${titleValue}”`);
+    }
+  }
+
   // Subheadline
   const subheadlineNames = "subheadline|sub-headline|subtitle|hero description";
   const subheadline = extractValue(prompt, [verbFieldPattern(subheadlineNames), fieldPattern(subheadlineNames)]);

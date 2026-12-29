@@ -1,5 +1,6 @@
 import { readEnv } from "@getlayers/shared/env";
-import { buildBillingVerificationEmail, buildInvoiceEmail, type CompanyBillingSettings, type InvoiceRecord } from "@getlayers/invoicing";
+import type { CompanyBillingSettings, InvoiceRecord } from "@getlayers/invoicing";
+import { sendEmail } from "@getlayers/email-core/compat";
 
 export interface TransactionalEmailInput {
   to: string;
@@ -15,77 +16,48 @@ export interface TransactionalEmailResult {
   simulated: boolean;
 }
 
-function billingEmailWebhookUrl(): string | undefined {
-  return readEnv("BILLING_EMAIL_WEBHOOK_URL") || readEnv("TRANSACTIONAL_EMAIL_WEBHOOK_URL");
-}
-
-function billingEmailWebhookToken(): string | undefined {
-  return readEnv("BILLING_EMAIL_WEBHOOK_TOKEN") || readEnv("TRANSACTIONAL_EMAIL_WEBHOOK_TOKEN");
-}
-
-function isDemoAllowed(): boolean {
-  const flag = readEnv("ALLOW_DEMO_MODE")?.toLowerCase();
-  if (flag === "true" || flag === "1") return true;
-  if (flag === "false" || flag === "0") return false;
-  const nodeEnv = readEnv("NODE_ENV")?.toLowerCase();
-  return nodeEnv === "development" || nodeEnv === "test";
-}
-
 function appUrl(): string {
-  return (readEnv("NEXT_PUBLIC_APP_URL") || "http://localhost:3000").replace(/\/$/, "");
+  return (readEnv("NEXT_PUBLIC_PLATFORM_URL") || readEnv("NEXT_PUBLIC_APP_URL") || "http://localhost:3000").replace(/\/$/, "");
 }
 
-function fromAddress(): string {
-  return readEnv("BILLING_EMAIL_FROM") || readEnv("TRANSACTIONAL_EMAIL_FROM") || "billing@abhibhideveloper.tech";
+function formatInr(value: unknown): string {
+  const amount = Number(value ?? 0);
+  return `INR ${Number.isFinite(amount) ? amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "0.00"}`;
 }
 
 /**
- * Sends a transactional email through the configured provider webhook.
- * When no provider is configured, local/demo mode records a simulated
- * delivery while production fails closed. Recipients and bodies are never
- * written to application logs.
+ * Compatibility shim: every legacy transactional email now enters the email
+ * outbox/event bus through the core compatibility sendEmail() API. Existing
+ * call sites keep their signatures and demo-mode behaviour.
  */
 export async function sendTransactionalEmail(
   input: TransactionalEmailInput,
-  options: { fetchImpl?: typeof fetch; webhookUrl?: string | null; webhookToken?: string | null; demoAllowed?: boolean } = {},
+  _options: { fetchImpl?: typeof fetch; webhookUrl?: string | null; webhookToken?: string | null; demoAllowed?: boolean } = {},
 ): Promise<TransactionalEmailResult> {
-  const url = options.webhookUrl ?? billingEmailWebhookUrl();
-  const token = options.webhookToken ?? billingEmailWebhookToken();
-  if (!url || !token) {
-    if ((options.demoAllowed ?? isDemoAllowed()) === true) {
-      return { delivered: false, simulated: true };
-    }
-    throw new Error("Transactional email provider is not configured.");
-  }
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  if (!fetchImpl) throw new Error("Fetch is not available for email delivery.");
-  const response = await fetchImpl(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({
-      from: fromAddress(),
-      to: input.to,
-      subject: input.subject,
-      text: input.text,
-      html: input.html,
-      purpose: input.purpose,
-      ...(input.metadata ? { metadata: input.metadata } : {}),
-    }),
-    signal: AbortSignal.timeout(15_000),
+  const result = await sendEmail({
+    to: input.to,
+    subject: input.subject,
+    html: input.html,
+    text: input.text,
+    categoryKey: input.purpose === "invoice" ? "billing" : "auth",
+    variables: { ...(input.metadata ?? {}), original_subject: input.subject, original_purpose: input.purpose },
   });
-  if (!response.ok) throw new Error(`Transactional email provider returned HTTP ${response.status}.`);
-  return { delivered: true, simulated: false };
+  return { delivered: result.delivered, simulated: result.simulated };
 }
 
 export async function deliverBillingVerificationEmail(input: { to: string; code: string; expiresAt: string }): Promise<TransactionalEmailResult> {
-  const content = buildBillingVerificationEmail({ code: input.code, expiresAt: input.expiresAt, appUrl: appUrl() });
-  return sendTransactionalEmail({
+  const result = await sendEmail({
     to: input.to,
-    subject: content.subject,
-    text: content.text,
-    html: content.html,
-    purpose: "billing_verification",
+    templateKey: "auth.otp",
+    variables: {
+      recipient_name: input.to.split("@")[0] || "there",
+      code: input.code,
+      expires_at: input.expiresAt,
+      app_url: appUrl(),
+    },
+    categoryKey: "auth",
   });
+  return { delivered: result.delivered, simulated: result.simulated };
 }
 
 export async function deliverInvoiceEmail(input: {
@@ -95,18 +67,31 @@ export async function deliverInvoiceEmail(input: {
 }): Promise<void> {
   const recipient = input.invoice.buyer_email;
   if (!recipient) throw new Error("Invoice has no billing email on file.");
-  const content = buildInvoiceEmail({
-    invoice: input.invoice,
-    appUrl: appUrl(),
-    downloadUrl: input.downloadUrl ?? null,
-    sellerName: input.settings?.legal_name ?? input.invoice.seller_name,
-  });
-  await sendTransactionalEmail({
+  const sellerName = input.settings?.legal_name ?? input.invoice.seller_name ?? "ABHIBHIDEVELOPER Studio";
+  const invoiceDate = new Date(input.invoice.issued_at).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" });
+  await sendEmail({
     to: recipient,
-    subject: content.subject,
-    text: content.text,
-    html: content.html,
-    purpose: "invoice",
-    metadata: { invoiceId: input.invoice.id, invoiceNumber: input.invoice.invoice_number },
+    templateKey: "billing.invoice_issued",
+    categoryKey: "billing",
+    orgId: input.invoice.org_id,
+    recipientName: input.invoice.buyer_contact_name || input.invoice.buyer_name || "there",
+    idempotencyKey: `billing.invoice_issued:${input.invoice.id}`,
+    variables: {
+      recipient_name: input.invoice.buyer_contact_name || input.invoice.buyer_name || "there",
+      invoice_number: input.invoice.invoice_number,
+      invoice_date: invoiceDate,
+      amount_due: formatInr(input.invoice.total_amount),
+      amount_paid: formatInr(input.invoice.total_amount),
+      invoice_status: input.invoice.status === "void" ? "Void" : "Paid",
+      invoice_url: `${appUrl()}/dashboard/invoices/${input.invoice.id}`,
+      download_url: input.downloadUrl ?? `${appUrl()}/dashboard/invoices/${input.invoice.id}`,
+      cta_url: `${appUrl()}/dashboard/invoices/${input.invoice.id}`,
+      seller_name: sellerName,
+      seller_email: input.invoice.seller_email ?? input.settings?.support_email ?? "",
+      company_name: sellerName,
+      company_legal_name: sellerName,
+      company_address: [input.settings?.address_line1, input.settings?.city, input.settings?.state, input.settings?.postal_code].filter(Boolean).join(", ") || "India",
+    },
+    processNow: true,
   });
 }

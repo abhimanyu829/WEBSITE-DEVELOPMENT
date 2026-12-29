@@ -1,0 +1,66 @@
+{
+  "recordedAt": "2026-12-29",
+  "scope": "Studio diagnostic fixes and end-to-end acceptance verification",
+  "baseline": {
+    "priorEvidence": "platform/docs/agent-harness-evidence.json",
+    "webTestFiles": 40,
+    "webTests": 195,
+    "webDurationSeconds": 380.04,
+    "securityInvariantFiles": 890,
+    "rlsTables": 306,
+    "destructiveSqlFiles": 148,
+    "migrationMirrorFilesPerSide": 74
+  },
+  "final": {
+    "webTestFiles": 42,
+    "webTests": 210,
+    "webDurationSeconds": 123.86,
+    "newDiagnosticAcceptanceTests": 11,
+    "newDiagnosticAcceptanceDurationSeconds": 49.07,
+    "newEditorSurfaceIntegrationTests": 4,
+    "editorSurfaceIntegrationDurationSeconds": 49.91,
+    "dbTests": 20,
+    "studioAgentTests": 15,
+    "studioCodeIntelTests": 4,
+    "studioWorkspaceTests": 11,
+    "sandboxTests": 28,
+    "aiTests": 8,
+    "checkTypes": "41/41 passed (42.66 s)",
+    "lint": "41/41 passed (51.72 s)",
+    "webProductionBuild": "passed with ALLOW_DEMO_MODE=true (87.99 s)",
+    "securityInvariantFiles": 893,
+    "rlsTables": 306,
+    "destructiveSqlFiles": 150,
+    "migrationMirrorFilesPerSide": 75,
+    "migrationMirrorDiffs": 0
+  },
+  "newFiles": [
+    "apps/web/src/features/__tests__/studio-diagnostic-acceptance.test.ts",
+    "apps/web/src/lib/preview-render.ts",
+    "apps/web/src/app/preview/[projectId]/[...path]/route.ts",
+    "apps/web/src/app/api/sandbox/[sandboxId]/preview/route.ts",
+    "packages/db/supabase/migrations/4722_fix_local_model_label.sql",
+    "supabase/migrations/4722_fix_local_model_label.sql"
+  ],
+  "acceptanceTests": [
+    "footer black native-tool iterative edit",
+    "footer social icons",
+    "multi-file footer color/text/icons",
+    "navigation explanation read-only completion",
+    "controlled error repair from real tool failure",
+    "missing component honest failure without file/version changes",
+    "concurrent user isolation and workspace lock conflict",
+    "cancellation prevents commit and provider timeout safe fallback",
+    "preview inline assets, signed subpage/asset routes, token refresh, rollback resync",
+    "gateway failure fallback and truthful local model label",
+    "configured harness full catalog, tool result data, multi-turn completion, lock failure state"
+  ],
+  "unverified": [
+    "Migration 4722 was not applied to production Supabase (no production data was modified).",
+    "Live external LLM providers, remote sandbox, Clerk sessions, external MCP/databases/connectors were not exercised.",
+    "Built-in OpenAI/Anthropic/Google native tool forwarding is typechecked/linted/built but not live-called.",
+    "No wall-clock SSE test waited >75 s; 305 s stream loop is verified by code/build/tests only.",
+    "UI updates were typechecked/linted/built but not manually clicked through in a browser this round.",
+    "Local deterministic engine remains rule-based and fails honestly on unsupported requests rather than acting as a general LLM."
+  ]
+}

@@ -79,6 +79,10 @@ const sources = [
   ...walk(join(root, "packages/studio-vision/src")),
   ...walk(join(root, "packages/studio-testing/src")),
   ...walk(join(root, "packages/studio-agent/src")),
+  ...walk(join(root, "packages/email-core/src")),
+  ...walk(join(root, "packages/email-templates/src")),
+  ...walk(join(root, "packages/email-automation/src")),
+  ...walk(join(root, "packages/email-analytics/src")),
 ];
 
 for (const file of sources) {

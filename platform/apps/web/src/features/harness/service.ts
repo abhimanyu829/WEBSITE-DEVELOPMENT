@@ -27,7 +27,16 @@ import { materializeWorkspace, workspaceRootFor } from "./workspace";
 
 const TERMINAL_STATES: HarnessRunState[] = ["COMPLETED", "PARTIALLY_COMPLETED", "FAILED", "CANCELLED"];
 const activeControllers = new Map<string, AbortController>();
-const eventSequence = new Map<string, number>();
+const eventQueues = new Map<string, Promise<unknown>>();
+
+function serializeRunEvent<T>(runId: string, fn: () => Promise<T>): Promise<T> {
+  const previous = eventQueues.get(runId) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(fn);
+  eventQueues.set(runId, next);
+  return next.finally(() => {
+    if (eventQueues.get(runId) === next) eventQueues.delete(runId);
+  }) as Promise<T>;
+}
 
 function parsePermissionMode(value: unknown): HarnessPermissionMode {
   return value === "plan" || value === "advanced" || value === "workspace_auto" ? value : "workspace_auto";
@@ -58,21 +67,27 @@ function asArray(value: unknown): Array<Record<string, unknown>> {
 }
 
 export async function emitRunEvent(orgId: string, projectId: string, runId: string, eventType: string, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-  const store = getStore();
-  let sequence = eventSequence.get(runId);
-  if (sequence === undefined) {
-    const latest = await store.list<Record<string, unknown>>("agent_harness_events", { run_id: runId }, { orderBy: "sequence", ascending: false, limit: 1 });
-    sequence = Number(latest[0]?.sequence ?? 0);
-  }
-  sequence += 1;
-  eventSequence.set(runId, sequence);
-  return store.insertRow("agent_harness_events", {
-    org_id: orgId,
-    project_id: projectId,
-    run_id: runId,
-    sequence,
-    event_type: eventType,
-    payload: redactObject(payload),
+  return serializeRunEvent(runId, async () => {
+    const store = getStore();
+    const redacted = redactObject(payload);
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const latest = await store.list<Record<string, unknown>>("agent_harness_events", { run_id: runId }, { orderBy: "sequence", ascending: false, limit: 1 });
+      const sequence = Number(latest[0]?.sequence ?? 0) + 1;
+      try {
+        return await store.insertRow("agent_harness_events", {
+          org_id: orgId,
+          project_id: projectId,
+          run_id: runId,
+          sequence,
+          event_type: eventType,
+          payload: redacted,
+        });
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error("Could not persist harness event.");
   });
 }
 
@@ -314,7 +329,22 @@ export async function executeHarnessRun(
   let pendingResumeCalls: HarnessToolCallRequest[] | null = options.resumeCalls && options.resumeCalls.length > 0 ? options.resumeCalls : null;
   const startedAtMs = Date.now();
 
-  const lock = await acquireWorkspaceLock({ auth, projectId: project.id, lockKey: "harness", taskType: "harness", runId, ttlSeconds: 300, allowReuse: false });
+  let lock: Awaited<ReturnType<typeof acquireWorkspaceLock>>;
+  try {
+    lock = await acquireWorkspaceLock({ auth, projectId: project.id, lockKey: "workspace", taskType: "harness", runId, ttlSeconds: 300, allowReuse: false });
+  } catch (error) {
+    const message = error instanceof Error ? error.message.slice(0, 1000) : "Workspace lock could not be acquired.";
+    const now = nowIso();
+    await store.updateRows("agent_harness_runs", { id: runId }, {
+      state: "FAILED",
+      summary: `Harness run could not start: ${message.slice(0, 300)}`,
+      error: message,
+      finished_at: now,
+      updated_at: now,
+    }).catch(() => undefined);
+    await emitRunEvent(auth.orgId, project.id, runId, "agent.run.failed", { state: "FAILED", error: message.slice(0, 400) }).catch(() => undefined);
+    throw error;
+  }
   const controller = new AbortController();
   activeControllers.set(runId, controller);
   let linkedAbort: (() => void) | null = null;
@@ -743,7 +773,8 @@ export async function executeHarnessRun(
       const memory = await buildHarnessMemoryContext({ auth, projectId: project.id }).catch(() => ({ memoryEntries: [], contextText: "" }));
       const history = compactHarnessHistory(messages, 60);
       await setState(turnCount === 0 ? "PLANNING" : "EXECUTING", { turn: turnCount + 1 });
-      await emitRunEvent(auth.orgId, project.id, runId, "agent.plan.created", { turn: turnCount + 1, toolCatalogSize: 0 });
+      const catalog = (await import("./registry")).harnessToolCatalog();
+      await emitRunEvent(auth.orgId, project.id, runId, "agent.plan.created", { turn: turnCount + 1, toolCatalogSize: catalog.length });
       let output;
       try {
         output = await model.nextTurn({
@@ -751,7 +782,7 @@ export async function executeHarnessRun(
           prompt,
           objective: String(run.objective ?? prompt),
           contextText: memory.contextText,
-          toolCatalog: (await import("./registry")).harnessToolCatalog(),
+          toolCatalog: catalog,
           history,
           turn: turnCount + 1,
           maxTurns: limits.maxTurns,
@@ -767,7 +798,7 @@ export async function executeHarnessRun(
             prompt,
             objective: String(run.objective ?? prompt),
             contextText: memory.contextText,
-            toolCatalog: (await import("./registry")).harnessToolCatalog(),
+            toolCatalog: catalog,
             history: compactHarnessHistory(messages, 60),
             turn: turnCount + 1,
             maxTurns: limits.maxTurns,
@@ -997,7 +1028,9 @@ export function createHarnessEventStream(auth: AuthContext, runId: string, after
       };
       try {
         send("run", { runId, at: nowIso() });
-        for (let i = 0; i < 300; i += 1) {
+        const streamDeadline = Date.now() + 305_000;
+        let poll = 0;
+        while (Date.now() < streamDeadline) {
           if (signal?.aborted) break;
           let events: Array<Record<string, unknown>> = [];
           let view: Record<string, unknown> | null = null;
@@ -1016,7 +1049,8 @@ export function createHarnessEventStream(auth: AuthContext, runId: string, after
             send("done", { runId, state: view.state, summary: view.summary }, lastSeq);
             break;
           }
-          if (i % 10 === 0) send("heartbeat", { runId, at: nowIso() });
+          if (poll % 10 === 0) send("heartbeat", { runId, at: nowIso() });
+          poll += 1;
           await new Promise((resolvePromise) => setTimeout(resolvePromise, 250));
         }
         send("done", { runId, state: "stream_closed" }, lastSeq);

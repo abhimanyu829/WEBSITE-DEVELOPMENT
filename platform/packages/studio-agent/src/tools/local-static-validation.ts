@@ -25,7 +25,7 @@ export function validateStaticArtifact(files: Array<{ path: string; content: str
   // Secret files are excluded from validation/build inputs entirely.
   files = files.filter((file) => !isSensitivePath(file.path));
   if (files.length === 0) issues.push("Project has no files.");
-  if (files.length > 100) issues.push(`Project has ${files.length} files; the limit is 100.`);
+  if (files.length > 80) issues.push(`Project has ${files.length} files; the limit is 80.`);
   const seen = new Set<string>();
   for (const file of files) {
     try {

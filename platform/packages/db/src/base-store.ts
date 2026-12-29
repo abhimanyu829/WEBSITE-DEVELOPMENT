@@ -736,6 +736,7 @@ export abstract class BaseStore extends BasePrimitives {
       throw new AppError("CONFLICT", "This template has been used in projects. Unpublish it instead of deleting it.", 409);
     }
     await this.deleteRows("template_files", { template_id: id });
+    await this.deleteRows("template_versions", { template_id: id });
     await this.deleteRows("templates", { id });
     await this.writeAudit({
       org_id: template.org_id,
@@ -843,7 +844,7 @@ export abstract class BaseStore extends BasePrimitives {
       }),
     );
     await Promise.all([
-      !sourceFiles.some((f) => f.path === "routes.json")
+      !sourceFiles.some((f) => f.path === "site.json")
         ? this.insert<ProjectFileRow>("project_files", {
             project_id: project.id,
             path: "site.json",
@@ -930,14 +931,26 @@ export abstract class BaseStore extends BasePrimitives {
     const index = files.find((f) => f.path === "index.html");
     if (!index) return { html: emptyHtml("No index.html yet"), files: files.map((f) => ({ path: f.path, content: f.content })) };
     let html = index.content;
+    const byPath = new Map(files.map((file) => [file.path, file]));
     for (const file of files) {
-      if (file.path.endsWith(".css")) {
-        html = html.replace(new RegExp(`<link[^>]+href=["']\\.?/?${escapeRegExp(file.path)}["'][^>]*>`, "g"), `<style>${file.content}</style>`);
+      if (/\.css$/i.test(file.path)) {
+        const escaped = escapeRegExp(file.path);
+        const re = new RegExp(`<link\\b[^>]*href=["'](?:\\./|/)?${escaped}(?:\\?[^"']*)?["'][^>]*>`, "gi");
+        html = html.replace(re, () => `<style data-source="${file.path.replace(/"/g, "")}">${file.content}</style>`);
       }
-      if (file.path.endsWith(".js")) {
-        html = html.replace(new RegExp(`<script[^>]+src=["']\\.?/?${escapeRegExp(file.path)}["'][^>]*></script>`, "g"), "");
+      if (/\.m?js$/i.test(file.path)) {
+        const escaped = escapeRegExp(file.path);
+        const re = new RegExp(`<script\\b([^>]*)src=["'](?:\\./|/)?${escaped}(?:\\?[^"']*)?["']([^>]*)></script>`, "gi");
+        html = html.replace(re, (_match, before: string, after: string) => {
+          const attrs = `${before} ${after}`;
+          const isModule = /\btype=["']module["']/i.test(attrs);
+          return `<script${isModule ? ' type="module"' : ""} data-source="${file.path.replace(/"/g, "")}">${file.content.replace(/<\/script/gi, "<\\/script")}</script>`;
+        });
       }
     }
+    // Inline small local image references that exist as text data URIs is not possible for
+    // binary template assets here; the preview route serves project assets via signed URLs.
+    void byPath;
     return { html, files: files.map((f) => ({ path: f.path, content: f.content })) };
   }
 
@@ -1001,12 +1014,21 @@ export abstract class BaseStore extends BasePrimitives {
     }
 
     const changed: ChangedFile[] = [];
+    const applied: Array<{ path: string; before: ProjectFileRow | null; afterId: string | null; versionRowId: string | null }> = [];
+    try {
     for (const [path, next] of staged.entries()) {
       const before = originals.get(path) ?? null;
       if (next === null) {
         if (!before) continue;
+        // Optimistic concurrency check: the file version must still match what we staged.
+        if (before.version !== undefined && before.version !== null) {
+          const fresh = await this.getOne<ProjectFileRow>("project_files", { id: before.id, project_id: input.projectId });
+          if (!fresh || fresh.version !== before.version) {
+            throw new AppError("CONFLICT", `File ${path} was modified concurrently. Reload and retry.`, 409, { code: "FILE_VERSION_CONFLICT", path });
+          }
+        }
         // Record the deletion snapshot before removing project_files (FK is ON DELETE SET NULL).
-        await this.insert<ProjectFileVersionRow>("project_file_versions", {
+        const versionRow = await this.insert<ProjectFileVersionRow>("project_file_versions", {
           project_id: input.projectId,
           project_file_id: before.id,
           path,
@@ -1016,7 +1038,9 @@ export abstract class BaseStore extends BasePrimitives {
           prompt_message_id: input.promptMessageId,
           created_by: input.userId,
         } as AnyRow);
-        await this.deleteRows("project_files", { id: before.id });
+        const deletedCount = await this.deleteRows("project_files", { id: before.id, ...(before.version !== undefined ? { version: before.version } : {}) });
+        if (deletedCount === 0) throw new AppError("CONFLICT", `File ${path} was modified concurrently. Reload and retry.`, 409, { code: "FILE_VERSION_CONFLICT", path });
+        applied.push({ path, before, afterId: null, versionRowId: versionRow?.id ? String(versionRow.id) : null });
         changed.push({ path, before: before.content, after: null, op: "delete_file", summary: summaries.get(path) ?? "Deleted" });
         continue;
       }
@@ -1025,10 +1049,11 @@ export abstract class BaseStore extends BasePrimitives {
         const newVersion = (before.version ?? 1) + 1;
         const updatedRows = await this.update<ProjectFileRow>(
           "project_files",
-          { id: before.id },
+          { id: before.id, ...(before.version !== undefined ? { version: before.version } : {}) },
           { content: next.content, version: newVersion, updated_by: input.userId, updated_at: nowIso() },
         );
-        await this.insert<ProjectFileVersionRow>("project_file_versions", {
+        if (updatedRows.length === 0) throw new AppError("CONFLICT", `File ${path} was modified concurrently. Reload and retry.`, 409, { code: "FILE_VERSION_CONFLICT", path });
+        const versionRow = await this.insert<ProjectFileVersionRow>("project_file_versions", {
           project_id: input.projectId,
           project_file_id: before.id,
           path,
@@ -1038,8 +1063,8 @@ export abstract class BaseStore extends BasePrimitives {
           prompt_message_id: input.promptMessageId,
           created_by: input.userId,
         } as AnyRow);
+        applied.push({ path, before, afterId: before.id, versionRowId: versionRow?.id ? String(versionRow.id) : null });
         changed.push({ path, before: before.content, after: next.content, op: "update_file", summary: summaries.get(path) ?? "Updated" });
-        void updatedRows;
       } else {
         const inserted = await this.insert<ProjectFileRow>("project_files", {
           project_id: input.projectId,
@@ -1050,7 +1075,7 @@ export abstract class BaseStore extends BasePrimitives {
           updated_by: input.userId,
           updated_at: nowIso(),
         } as AnyRow);
-        await this.insert<ProjectFileVersionRow>("project_file_versions", {
+        const versionRow = await this.insert<ProjectFileVersionRow>("project_file_versions", {
           project_id: input.projectId,
           project_file_id: inserted.id,
           path,
@@ -1060,8 +1085,30 @@ export abstract class BaseStore extends BasePrimitives {
           prompt_message_id: input.promptMessageId,
           created_by: input.userId,
         } as AnyRow);
+        applied.push({ path, before: null, afterId: String(inserted.id), versionRowId: versionRow?.id ? String(versionRow.id) : null });
         changed.push({ path, before: null, after: next.content, op: "create_file", summary: summaries.get(path) ?? "Created" });
       }
+    }
+    } catch (error) {
+      // Best-effort compensating rollback so a failed multi-file operation never leaves half-applied state.
+      for (const entry of applied.reverse()) {
+        try {
+          if (entry.versionRowId) await this.deleteRows("project_file_versions", { id: entry.versionRowId });
+          if (entry.before) {
+            const existing = await this.getOne<ProjectFileRow>("project_files", { id: entry.before.id });
+            if (existing) {
+              await this.update("project_files", { id: existing.id }, { content: entry.before.content, version: entry.before.version, updated_by: entry.before.updated_by, updated_at: entry.before.updated_at } as AnyRow);
+            } else {
+              await this.insert("project_files", entry.before as unknown as AnyRow);
+            }
+          } else if (entry.afterId) {
+            await this.deleteRows("project_files", { id: entry.afterId });
+          }
+        } catch {
+          // rollback is best-effort; surface the original error
+        }
+      }
+      throw error;
     }
 
     await this.updateProject(input.projectId, {});
@@ -1193,14 +1240,29 @@ export abstract class BaseStore extends BasePrimitives {
   // AI model configuration
   // ---------------------------------------------------------------------------
 
+  private normalizeModelConfig(row: AiModelConfigRow): AiModelConfigRow {
+    // The built-in deterministic editor is sometimes seeded/migrated with a misleading
+    // cloud-model label. Always present it truthfully as the local deterministic engine.
+    if (row.provider === "getlayers" && row.model_id === "studio-local-v1" && row.display_name !== "Studio Local Engine") {
+      return {
+        ...row,
+        display_name: "Studio Local Engine",
+        description: row.description?.trim() ? row.description : "Built-in deterministic UI editor. Works with no API key and never leaves this server.",
+      };
+    }
+    return row;
+  }
+
   async listModelConfigs(includeDisabled = false): Promise<AiModelConfigRow[]> {
     let rows = await this.list<AiModelConfigRow>("ai_model_configs", {}, { orderBy: "created_at", ascending: true });
     if (!includeDisabled) rows = rows.filter((m) => m.is_enabled);
+    rows = rows.map((row) => this.normalizeModelConfig(row));
     return [...rows].sort((a, b) => Number(b.is_default) - Number(a.is_default));
   }
 
   async getModelConfig(id: string): Promise<AiModelConfigRow | null> {
-    return this.getOne<AiModelConfigRow>("ai_model_configs", { id });
+    const row = await this.getOne<AiModelConfigRow>("ai_model_configs", { id });
+    return row ? this.normalizeModelConfig(row) : null;
   }
 
   async availableModelsForPlan(plan: PlanId): Promise<AiModelConfigRow[]> {

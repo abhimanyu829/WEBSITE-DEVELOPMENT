@@ -34,9 +34,11 @@ describe("template archive ingestion", () => {
   });
 
   it("rejects binary files, missing index.html, invalid package.json, too many files and oversized archives", () => {
-    // Safe static binaries (png/fonts/media) are intentionally skipped during ingest.
+    // Safe static binaries (png/fonts/media) are preserved as data URIs during ingest.
     const image = zipSync({ "index.html": strToU8(HTML), "logo.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]) });
-    expect(extractZipTemplate(b64(image)).files.some((f) => f.path === "logo.png")).toBe(false);
+    const ingestedImage = extractZipTemplate(b64(image));
+    const logo = ingestedImage.files.find((f) => f.path === "logo.png");
+    expect(logo?.content.startsWith("data:image/png;base64,")).toBe(true);
 
     const binary = zipSync({ "index.html": strToU8(HTML), "payload.bin": new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]) });
     expect(() => extractZipTemplate(b64(binary))).toThrow(/Binary file/);
@@ -49,7 +51,7 @@ describe("template archive ingestion", () => {
 
     const entries: Record<string, Uint8Array> = { "index.html": strToU8(HTML) };
     for (let i = 0; i < ARCHIVE_LIMITS.maxFiles + 1; i += 1) entries[`notes/file-${i}.txt`] = strToU8("x");
-    expect(() => extractZipTemplate(b64(zipSync(entries)))).toThrow(/more than 100 files/);
+    expect(() => extractZipTemplate(b64(zipSync(entries)))).toThrow(new RegExp(`more than ${ARCHIVE_LIMITS.maxFiles} files`));
 
     expect(() => extractZipTemplate("A".repeat(7_500_000))).toThrow();
   });

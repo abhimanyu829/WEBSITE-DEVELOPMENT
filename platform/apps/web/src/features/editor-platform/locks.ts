@@ -91,7 +91,8 @@ export async function acquireWorkspaceLock(input: {
       const owner = typeof existing.user_id === "string" ? existing.user_id : null;
       if (owner === input.auth.userId) {
         const existingRunId = typeof existing.run_id === "string" ? existing.run_id : null;
-        if (input.allowReuse !== false || (input.runId && existingRunId && input.runId === existingRunId)) {
+        // Reuse is explicit only, or automatic for the same run id (idempotent retries).
+        if (input.allowReuse === true || (input.runId && existingRunId && input.runId === existingRunId)) {
           return { ...parseLock(existing), reused: true };
         }
       }

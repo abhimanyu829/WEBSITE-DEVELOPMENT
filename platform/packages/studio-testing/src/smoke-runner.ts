@@ -1,4 +1,4 @@
-import { analyzeBackgroundCss, checkDarkBackground, checkHeaderInteractivity, checkTextAbsent, checkTextPresent, extractVisibleText, hasAboutSection, type DarkBackgroundCheck } from "@getlayers/studio-vision";
+import { analyzeBackgroundCss, buildPreviewTextCorpus, checkDarkBackground, checkHeaderInteractivity, checkTextAbsent, checkTextPresent, corpusContainsWord, extractVisibleText, hasAboutSection, type DarkBackgroundCheck } from "@getlayers/studio-vision";
 import { collectConsoleErrors } from "./console-error-collector";
 
 export interface ProjectFileLike {
@@ -63,14 +63,19 @@ export function runSmokeTests(input: SmokeRunnerInput): SmokeReport {
 
   const expectedTexts = input.expectedTexts ?? [];
   const expectedResults: Array<{ expected: string; present: boolean; count: number }> = [];
+  const previewCorpus = buildPreviewTextCorpus(input.files);
   for (const expected of expectedTexts) {
     const result = checkTextPresent(html, expected);
-    expectedResults.push({ expected, present: result.found, count: result.count });
-    push(`text_present:${expected}`, result.passed, result.detail);
+    const present = result.found || corpusContainsWord(previewCorpus, expected);
+    const count = result.count + (present && !result.found ? 1 : 0);
+    expectedResults.push({ expected, present, count });
+    push(`text_present:${expected}`, present, present ? `"${expected}" present ${count}x` : `"${expected}" not found in visible text or compiled preview`); 
   }
   for (const forbidden of input.forbiddenTexts ?? []) {
-    const result = checkTextAbsent(html, forbidden);
-    push(`text_absent:${forbidden}`, result.passed, result.detail);
+    const htmlResult = checkTextAbsent(html, forbidden);
+    const corpusLeft = corpusContainsWord(previewCorpus, forbidden);
+    const found = htmlResult.found || corpusLeft;
+    push(`text_absent:${forbidden}`, !found, !found ? `"${forbidden}" absent from visible text and compiled preview` : `"${forbidden}" still visible`); 
   }
 
   const header = checkHeaderInteractivity(html);

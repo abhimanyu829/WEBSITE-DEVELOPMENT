@@ -13,8 +13,10 @@ interface GrantView {
   mcpConnections: Array<{ id: string; serverLabel: string; serverUrl: string; isActive: boolean; grantStatus: string }>;
 }
 
-export function StudioGrantsPanel({ sessionId, initial, featureFlags }: { sessionId: string; initial: GrantView; featureFlags: { connectors: boolean; mcp: boolean; skills: boolean } }) {
-  const [tab, setTab] = useState<"connectors" | "mcp" | "skills">("connectors");
+export function StudioGrantsPanel({ sessionId, initial, featureFlags, initialTab = "connectors" }: { sessionId: string; initial: GrantView; featureFlags: { connectors: boolean; mcp: boolean; skills: boolean }; initialTab?: "connectors" | "mcp" | "skills" }) {
+  const allowedTabs = { connectors: featureFlags.connectors, mcp: featureFlags.mcp, skills: featureFlags.skills };
+  const resolvedInitialTab = allowedTabs[initialTab] ? initialTab : allowedTabs.connectors ? "connectors" : allowedTabs.mcp ? "mcp" : allowedTabs.skills ? "skills" : "connectors";
+  const [tab, setTab] = useState<"connectors" | "mcp" | "skills">(resolvedInitialTab);
   const [grants, setGrants] = useState<GrantView>(initial);
   const [providers, setProviders] = useState<ProviderRow[]>([]);
   const [connections, setConnections] = useState<ConnectionRow[]>([]);

@@ -133,6 +133,8 @@ export async function verifyStudioEdit(input: VerifyStudioEditInput): Promise<St
   const consoleSummary = collectConsoleErrors({ providedErrors: ctx.consoleErrors, html });
   const testReport = await runProjectTests({
     files: input.files,
+    ...(expectedTexts.length > 0 ? { expectedTexts } : {}),
+    ...(forbiddenTexts.length > 0 ? { forbiddenTexts } : {}),
     ...(options.expectDarkBackground !== undefined ? { expectDarkBackground: options.expectDarkBackground } : {}),
     ...(options.expectAbout !== undefined ? { expectAbout: options.expectAbout } : {}),
     ...(ctx.consoleErrors.length ? { providedConsoleErrors: ctx.consoleErrors } : {}),

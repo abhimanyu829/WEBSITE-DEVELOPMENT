@@ -323,7 +323,7 @@ export function analyzeBackgroundCss(input: { html: string; cssFiles?: Array<{ p
   const totalSamples = 25;
   const whiteSampleCount = Math.min(totalSamples - 1, whiteBlocks.length * 5);
   for (let i = 0; i < totalSamples; i += 1) {
-    if (whiteSampleCount > 0 && i % 5 === 0 && i / 5 < whiteSampleCount / 5 + 1) pixels.push({ r: 255, g: 255, b: 255 });
+    if (whiteSampleCount > 0 && i % 5 === 0 && i / 5 < whiteSampleCount / 5) pixels.push({ r: 255, g: 255, b: 255 });
     else pixels.push(effectiveBackground);
   }
   const mean = meanRgb(pixels);

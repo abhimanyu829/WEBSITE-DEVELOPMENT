@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { requireStudioAuth, assertStudioFeature, studioProject } from "@/features/studio/guard";
-import { ensureStudioSession } from "@/features/studio/session-bootstrap";
+import { resolveStudioSession } from "@/features/studio/session-bootstrap";
 import { getEditorSessionView } from "@/features/agent/sessions";
 import { listSessionGrants } from "@/features/skills/grants";
 import { listSecurityEvents } from "@/features/security/security";
@@ -14,7 +14,7 @@ export default async function StudioSecurityPage({ params }: { params: Promise<{
   const auth = await requireStudioAuth(`/studio/editor/${projectId}/security`);
   await studioProject(auth, projectId);
   await assertStudioFeature(auth, "studio.editor.access");
-  const session = await ensureStudioSession(auth, projectId);
+  const session = await resolveStudioSession(auth, projectId);
   const [view, grants, events] = await Promise.all([
     getEditorSessionView(auth, session.id),
     listSessionGrants(auth, session.id),

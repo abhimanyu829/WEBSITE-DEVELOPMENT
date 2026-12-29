@@ -167,6 +167,32 @@ export class LocalHtmlSandboxProvider implements SandboxProvider {
     this.handles.delete(sandboxId);
   }
 
+  /** Renders the current sandbox snapshot as a self-contained preview document. */
+  async renderPreview(sandboxId: string, owner?: SandboxOwner): Promise<string | null> {
+    const handle = this.getLiveHandle(sandboxId, owner);
+    if (!handle) return null;
+    const index = handle.files.find((f) => f.path === "index.html") ?? handle.files.find((f) => /\.html?$/i.test(f.path));
+    if (!index) return null;
+    let html = index.content;
+    const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    for (const file of handle.files) {
+      const path = file.path.replace(/\\/g, "/");
+      if (/\.css$/i.test(path)) {
+        const re = new RegExp(`<link\\b[^>]*href=["'](?:\\./|/)?${escape(path)}(?:\\?[^"']*)?["'][^>]*>`, "gi");
+        html = html.replace(re, () => `<style data-source="${path.replace(/"/g, "")}">${file.content}</style>`);
+      }
+      if (/\.m?js$/i.test(path)) {
+        const re = new RegExp(`<script\\b([^>]*)src=["'](?:\\./|/)?${escape(path)}(?:\\?[^"']*)?["']([^>]*)></script>`, "gi");
+        html = html.replace(re, (_match, before: string, after: string) => {
+          const attrs = `${before} ${after}`;
+          const isModule = /\btype=["']module["']/i.test(attrs);
+          return `<script${isModule ? ' type="module"' : ""} data-source="${path.replace(/"/g, "")}">${file.content.replace(/<\/script/gi, "<\\/script")}</script>`;
+        });
+      }
+    }
+    return html;
+  }
+
   async health(): Promise<{ ok: boolean; detail: string }> {
     return { ok: true, detail: `local-html sandbox ready · ${this.handles.size} active handle(s)` };
   }

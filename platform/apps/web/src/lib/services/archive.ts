@@ -13,7 +13,7 @@ export const ARCHIVE_LIMITS = {
   maxZipBytes: 5 * 1024 * 1024,
   maxFileBytes: 2 * 1024 * 1024,
   maxTotalBytes: 15 * 1024 * 1024,
-  maxFiles: 100,
+  maxFiles: 80,
 };
 
 export interface IngestedTemplate {
@@ -81,6 +81,31 @@ const ALLOWED_STATIC_BINARY_RE = /\.(woff2?|ttf|otf|eot|png|jpe?g|webp|gif|avif|
 
 function isAllowedStaticBinary(path: string): boolean {
   return ALLOWED_STATIC_BINARY_RE.test(path);
+}
+
+function binaryMimeForPath(path: string): string {
+  const lower = path.toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".gif")) return "image/gif";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".avif")) return "image/avif";
+  if (lower.endsWith(".ico")) return "image/x-icon";
+  if (lower.endsWith(".woff2")) return "font/woff2";
+  if (lower.endsWith(".woff")) return "font/woff";
+  if (lower.endsWith(".ttf")) return "font/ttf";
+  if (lower.endsWith(".otf")) return "font/otf";
+  if (lower.endsWith(".eot")) return "application/vnd.ms-fontobject";
+  if (lower.endsWith(".mp4")) return "video/mp4";
+  if (lower.endsWith(".webm")) return "video/webm";
+  if (lower.endsWith(".mp3")) return "audio/mpeg";
+  if (lower.endsWith(".wav")) return "audio/wav";
+  if (lower.endsWith(".ogg")) return "audio/ogg";
+  return "application/octet-stream";
+}
+
+function binaryAsDataUri(path: string, content: Uint8Array): string {
+  return `data:${binaryMimeForPath(path)};base64,${Buffer.from(content).toString("base64")}`;
 }
 
 function assertTextFile(path: string, content: Uint8Array): string {
@@ -153,7 +178,12 @@ export function extractZipTemplate(base64: string): IngestedTemplate {
     seen.add(path);
     total += content.byteLength;
     if (total > ARCHIVE_LIMITS.maxTotalBytes) throw new AppError("VALIDATION_ERROR", "Archive expands beyond the 15 MB uncompressed limit.", 400);
-    if (content.includes(0) && isAllowedStaticBinary(path)) continue;
+    if (content.includes(0) && isAllowedStaticBinary(path)) {
+      // Preserve static binary assets (images/fonts/media) as data URIs in the
+      // text file store so previews/templates keep them instead of dropping them.
+      files.push({ path, content: binaryAsDataUri(path, content) });
+      continue;
+    }
     files.push({ path, content: assertTextFile(path, content) });
   }
   if (files.length === 0) throw new AppError("VALIDATION_ERROR", "ZIP archive contains no files.", 400);
@@ -275,7 +305,10 @@ export async function ingestGitHubRepo(url: string): Promise<IngestedTemplate> {
         total += info.size;
         if (total > ARCHIVE_LIMITS.maxTotalBytes) throw new AppError("VALIDATION_ERROR", "Repository exceeds the 15 MB source limit.", 400);
         const bytes = await readFile(full);
-        if (bytes.includes(0) && isAllowedStaticBinary(path)) continue;
+        if (bytes.includes(0) && isAllowedStaticBinary(path)) {
+          files.push({ path, content: binaryAsDataUri(path, bytes) });
+          continue;
+        }
         files.push({ path, content: assertTextFile(path, bytes) });
       }
     };

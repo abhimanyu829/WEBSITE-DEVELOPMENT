@@ -500,9 +500,11 @@ describe("Editor platform upgrade (isolation, knowledge, requirements, checkpoin
     const projectId = await createLegacyProject(orgId, auth.userId, [{ path: "index.html", content: "<html><body>Runs</body></html>" }]);
     const lock = await acquireWorkspaceLock({ auth, projectId, lockKey: "workspace", taskType: "ai_edit", ttlSeconds: 60 });
     expect(lock.status).toBe("active");
-    const reentrant = await acquireWorkspaceLock({ auth, projectId, lockKey: "workspace", taskType: "ai_edit", ttlSeconds: 60 });
+    const reentrant = await acquireWorkspaceLock({ auth, projectId, lockKey: "workspace", taskType: "ai_edit", ttlSeconds: 60, allowReuse: true });
     expect(reentrant.id).toBe(lock.id);
     expect(reentrant.reused).toBe(true);
+    // Reuse must be explicit: a second default acquire from the same user conflicts too.
+    await expect(acquireWorkspaceLock({ auth, projectId, lockKey: "workspace", taskType: "ai_edit" })).rejects.toMatchObject({ code: "CONFLICT", status: 409, details: { code: "WORKSPACE_LOCKED" } });
     expect((await listWorkspaceLocks(auth, projectId)).some((item) => item.id === lock.id)).toBe(true);
 
     // Simulate an active lock owned by another user to verify 409 conflict without cross-workspace bypass.

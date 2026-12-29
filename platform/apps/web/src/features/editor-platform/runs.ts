@@ -135,7 +135,8 @@ export function createRunEventStream(auth: AuthContext, projectId: string, runId
         controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`));
       };
       try {
-        for (let index = 0; index < 120; index += 1) {
+        const deadline = Date.now() + 305_000;
+        while (Date.now() < deadline) {
           if (signal?.aborted) break;
           let view: EditorRunStatusView | null = null;
           try {

@@ -29,6 +29,14 @@ export const ALL_SECURITY_PERMISSIONS = [
   "invoices.void",
   "invoices.refund",
   "invoices.export",
+  "email.template.edit",
+  "email.template.approve",
+  "email.provider.manage",
+  "email.category.manage",
+  "email.automation.manage",
+  "email.test.send",
+  "email.queue.manage",
+  "email.analytics.view",
 ] as const;
 
 export type SecurityPermission = (typeof ALL_SECURITY_PERMISSIONS)[number];
@@ -46,6 +54,14 @@ export const NON_ELEVATED_ADMIN_PERMISSIONS: readonly SecurityPermission[] = [
   "security.audit.read",
   "model.provider.manage",
   "agent.model.manage",
+  "email.template.edit",
+  "email.template.approve",
+  "email.provider.manage",
+  "email.category.manage",
+  "email.automation.manage",
+  "email.test.send",
+  "email.queue.manage",
+  "email.analytics.view",
 ];
 
 export function resolveSecurityPermissions(input: { isElevatedAdmin: boolean; isPlatformAdmin?: boolean; email: string; claimPermissions?: unknown; envSecurityAdminEmails?: string[] }): SecurityPermission[] {

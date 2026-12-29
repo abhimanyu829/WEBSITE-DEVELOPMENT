@@ -1,3 +1,11 @@
+import { emailOutboxConsumerJob } from "./email-outbox-consumer";
+import { emailProviderHealthCheckJob } from "./email-provider-health-check";
+import { emailDomainVerifyPollJob } from "./email-domain-verify-poll";
+import { emailAutomationSchedulerJob } from "./email-automation-scheduler";
+import { emailAnalyticsRollupJob } from "./email-analytics-rollup";
+import { emailDlqRetryJob } from "./email-dlq-retry";
+import { emailSuppressionCleanupJob } from "./email-suppression-cleanup";
+import { emailSubscriptionLifecycleJob } from "./email-subscription-lifecycle";
 import { sandboxAdapterHealthJob } from "./sandbox-adapter-health";
 import { serverHealthPollJob } from "./server-health-poll";
 import { tunnelHealthCheckJob } from "./tunnel-health-check";
@@ -14,6 +22,17 @@ import { sandboxHeartbeatKeepaliveJob } from "./sandbox-heartbeat-keepalive";
 export const INVOICE_JOB_MODULES = [invoiceRetryJob, invoiceReconcileJob] as const;
 export const STUDIO_JOB_MODULES = [provisionSandboxOnProjectCreateJob, rebuildIndexOnFileChangeJob, sandboxHeartbeatKeepaliveJob] as const;
 
+export const EMAIL_JOB_MODULES = [
+  emailOutboxConsumerJob,
+  emailProviderHealthCheckJob,
+  emailDomainVerifyPollJob,
+  emailAutomationSchedulerJob,
+  emailAnalyticsRollupJob,
+  emailDlqRetryJob,
+  emailSuppressionCleanupJob,
+  emailSubscriptionLifecycleJob,
+] as const;
+
 export const PRODUCTION_UPGRADE_JOB_MODULES = [
   sandboxAdapterHealthJob,
   serverHealthPollJob,
@@ -24,6 +43,7 @@ export const PRODUCTION_UPGRADE_JOB_MODULES = [
   adminAccessAttemptsCleanupJob,
   ...INVOICE_JOB_MODULES,
   ...STUDIO_JOB_MODULES,
+  ...EMAIL_JOB_MODULES,
 ] as const;
 
 export const PRODUCTION_UPGRADE_JOB_ENDPOINTS = {
@@ -39,6 +59,14 @@ export const PRODUCTION_UPGRADE_JOB_ENDPOINTS = {
   "studio-sandbox-provision": provisionSandboxOnProjectCreateJob.endpoint,
   "studio-index-rebuild": rebuildIndexOnFileChangeJob.endpoint,
   "studio-sandbox-heartbeat": sandboxHeartbeatKeepaliveJob.endpoint,
+  "email-outbox-consumer": emailOutboxConsumerJob.endpoint,
+  "email-provider-health-check": emailProviderHealthCheckJob.endpoint,
+  "email-domain-verify-poll": emailDomainVerifyPollJob.endpoint,
+  "email-automation-scheduler": emailAutomationSchedulerJob.endpoint,
+  "email-analytics-rollup": emailAnalyticsRollupJob.endpoint,
+  "email-dlq-retry": emailDlqRetryJob.endpoint,
+  "email-suppression-cleanup": emailSuppressionCleanupJob.endpoint,
+  "email-subscription-lifecycle": emailSubscriptionLifecycleJob.endpoint,
 } as const;
 
-export { sandboxAdapterHealthJob, serverHealthPollJob, tunnelHealthCheckJob, subdomainTunnelSyncJob, loadBalancerRebalanceJob, customProviderHealthJob, adminAccessAttemptsCleanupJob, invoiceRetryJob, invoiceReconcileJob, provisionSandboxOnProjectCreateJob, rebuildIndexOnFileChangeJob, sandboxHeartbeatKeepaliveJob };
+export { emailOutboxConsumerJob, emailProviderHealthCheckJob, emailDomainVerifyPollJob, emailAutomationSchedulerJob, emailAnalyticsRollupJob, emailDlqRetryJob, emailSuppressionCleanupJob, emailSubscriptionLifecycleJob, sandboxAdapterHealthJob, serverHealthPollJob, tunnelHealthCheckJob, subdomainTunnelSyncJob, loadBalancerRebalanceJob, customProviderHealthJob, adminAccessAttemptsCleanupJob, invoiceRetryJob, invoiceReconcileJob, provisionSandboxOnProjectCreateJob, rebuildIndexOnFileChangeJob, sandboxHeartbeatKeepaliveJob };

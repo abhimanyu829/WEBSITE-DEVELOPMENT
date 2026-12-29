@@ -18,6 +18,17 @@ let shuttingDown = false;
 let scheduledTimer: NodeJS.Timeout | null = null;
 let sandboxHealthTimer: NodeJS.Timeout | null = null;
 let customProviderHealthTimer: NodeJS.Timeout | null = null;
+const emailJobTimers = new Map<string, NodeJS.Timeout>();
+const EMAIL_JOB_INTERVALS: Partial<Record<WorkerJobName, number>> = {
+  "email-outbox-consumer": 30_000,
+  "email-provider-health-check": 60_000,
+  "email-automation-scheduler": 60_000,
+  "email-domain-verify-poll": 300_000,
+  "email-dlq-retry": 300_000,
+  "email-suppression-cleanup": 21_600_000,
+  "email-analytics-rollup": 86_400_000,
+  "email-subscription-lifecycle": 86_400_000,
+};
 
 /** Typed job catalogue. Add new job names here (and in env.ts JOB_NAMES) before registering a processor. */
 const JOB_ENDPOINTS: Record<WorkerJobName, string> = {
@@ -31,27 +42,9 @@ const JOB_ENDPOINTS: Record<WorkerJobName, string> = {
   ...PRODUCTION_UPGRADE_JOB_ENDPOINTS,
 };
 
-const JOB_HANDLERS: Record<WorkerJobName, (job: { id?: string | undefined; name: string }) => Promise<unknown>> = {
-  "reconcile-billing": (job) => runCronJob(job, JOB_ENDPOINTS["reconcile-billing"]),
-  "reconcile-identity": (job) => runCronJob(job, JOB_ENDPOINTS["reconcile-identity"]),
-  "retry-dlq-webhooks": (job) => runCronJob(job, JOB_ENDPOINTS["retry-dlq-webhooks"]),
-  "sandbox-orphan-cleanup": (job) => runCronJob(job, JOB_ENDPOINTS["sandbox-orphan-cleanup"]),
-  "security-alerts": (job) => runCronJob(job, JOB_ENDPOINTS["security-alerts"]),
-  "preview-cleanup": (job) => runCronJob(job, JOB_ENDPOINTS["preview-cleanup"]),
-  "termination-verify": (job) => runCronJob(job, JOB_ENDPOINTS["termination-verify"]),
-  "sandbox-adapter-health": (job) => runCronJob(job, JOB_ENDPOINTS["sandbox-adapter-health"]),
-  "server-health-poll": (job) => runCronJob(job, JOB_ENDPOINTS["server-health-poll"]),
-  "tunnel-health-check": (job) => runCronJob(job, JOB_ENDPOINTS["tunnel-health-check"]),
-  "subdomain-tunnel-sync": (job) => runCronJob(job, JOB_ENDPOINTS["subdomain-tunnel-sync"]),
-  "load-balancer-rebalance": (job) => runCronJob(job, JOB_ENDPOINTS["load-balancer-rebalance"]),
-  "custom-provider-health": (job) => runCronJob(job, JOB_ENDPOINTS["custom-provider-health"]),
-  "admin-access-attempts-cleanup": (job) => runCronJob(job, JOB_ENDPOINTS["admin-access-attempts-cleanup"]),
-  "invoice-retry": (job) => runCronJob(job, JOB_ENDPOINTS["invoice-retry"]),
-  "invoice-reconcile": (job) => runCronJob(job, JOB_ENDPOINTS["invoice-reconcile"]),
-  "studio-sandbox-provision": (job) => runCronJob(job, JOB_ENDPOINTS["studio-sandbox-provision"]),
-  "studio-index-rebuild": (job) => runCronJob(job, JOB_ENDPOINTS["studio-index-rebuild"]),
-  "studio-sandbox-heartbeat": (job) => runCronJob(job, JOB_ENDPOINTS["studio-sandbox-heartbeat"]),
-};
+const JOB_HANDLERS = Object.fromEntries(
+  Object.entries(JOB_ENDPOINTS).map(([name, endpoint]) => [name, (job: { id?: string | undefined; name: string }) => runCronJob(job, endpoint)]),
+) as Record<WorkerJobName, (job: { id?: string | undefined; name: string }) => Promise<unknown>>;
 
 async function runCronJob(job: { id?: string | undefined; name: string }, endpoint: string): Promise<unknown> {
   const started = Date.now();
@@ -126,7 +119,21 @@ async function runInProcessScheduler(): Promise<void> {
   logger.warn({ intervalMs: env.intervalMs, sandboxAdapterHealthIntervalMs: env.sandboxAdapterHealthIntervalMs, jobs: env.jobs }, "REDIS_URL not configured — using in-process scheduler (development fallback; configure Redis in production)");
   const hasHealthJob = env.jobs.includes("sandbox-adapter-health");
   const hasCustomProviderHealthJob = env.jobs.includes("custom-provider-health");
-  const scheduledNames = env.jobs.filter((name) => name !== "sandbox-adapter-health" && name !== "custom-provider-health");
+  const scheduledNames = env.jobs.filter((name) => name !== "sandbox-adapter-health" && name !== "custom-provider-health" && !EMAIL_JOB_INTERVALS[name]);
+  for (const name of env.jobs) {
+    const interval = EMAIL_JOB_INTERVALS[name];
+    if (!interval) continue;
+    const emailLoop = async () => {
+      if (shuttingDown) return;
+      try {
+        await dispatchJob({ id: `local-${name}-${Date.now()}`, name });
+      } catch {
+        // logged in handler; keep the scheduler alive
+      }
+      if (!shuttingDown) emailJobTimers.set(name, setTimeout(() => void emailLoop(), interval));
+    };
+    emailJobTimers.set(name, setTimeout(() => void emailLoop(), interval));
+  }
   const tick = async (names: readonly WorkerJobName[]) => {
     if (shuttingDown) return;
     for (const name of names) {
@@ -171,6 +178,8 @@ async function runInProcessScheduler(): Promise<void> {
       if (scheduledTimer) clearTimeout(scheduledTimer);
       if (sandboxHealthTimer) clearTimeout(sandboxHealthTimer);
       if (customProviderHealthTimer) clearTimeout(customProviderHealthTimer);
+      for (const timer of emailJobTimers.values()) clearTimeout(timer);
+      emailJobTimers.clear();
       resolve();
     };
     process.once("SIGTERM", stop);
@@ -202,7 +211,7 @@ async function runQueueMode(): Promise<void> {
   worker.on("error", (error) => logger.error({ err: error.message }, "queue worker error"));
 
   for (const name of env.jobs) {
-    const everyMs = name === "sandbox-adapter-health" ? env.sandboxAdapterHealthIntervalMs : name === "custom-provider-health" ? env.customProviderHealthIntervalMs : env.intervalMs;
+    const everyMs = EMAIL_JOB_INTERVALS[name] ?? (name === "sandbox-adapter-health" ? env.sandboxAdapterHealthIntervalMs : name === "custom-provider-health" ? env.customProviderHealthIntervalMs : env.intervalMs);
     await queue.upsertJobScheduler(
       `scheduler-${name}`,
       { every: everyMs },

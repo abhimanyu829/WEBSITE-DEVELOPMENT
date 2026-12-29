@@ -12,7 +12,7 @@ import { getRunStatus } from "@/features/editor-platform/runs";
 import { requestRunCancellation } from "@/features/editor-platform/locks";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 120;
+export const maxDuration = 300;
 type Ctx = { params: Promise<{ id: string }> };
 
 const schema = z.object({

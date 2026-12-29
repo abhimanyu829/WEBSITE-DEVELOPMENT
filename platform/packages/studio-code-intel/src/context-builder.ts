@@ -38,7 +38,7 @@ export interface StudioContextResult {
   fileDigest: string;
 }
 
-const DEFAULT_BUDGET_TOKENS = 6000;
+const DEFAULT_BUDGET_TOKENS = 12_000;
 const FULL_FILE_MAX_BYTES = 12 * 1024;
 
 function redactSecretsForModel(text: string): string {
@@ -102,7 +102,7 @@ function outlineText(content: string, path: string): string {
  * enforces a token budget and labels all project content as untrusted data.
  */
 export function buildStudioContext(input: StudioContextInput): StudioContextResult {
-  const promptTokens = input.maxContextTokens ?? (input.modelContextWindow ? Math.min(6000, Math.floor(input.modelContextWindow * 0.45)) : DEFAULT_BUDGET_TOKENS);
+  const promptTokens = input.maxContextTokens ?? (input.modelContextWindow ? Math.min(60_000, Math.floor(input.modelContextWindow * 0.45)) : DEFAULT_BUDGET_TOKENS);
   const budgetTokens = Math.max(800, Math.min(60_000, promptTokens));
   const budgetChars = budgetTokens * 4;
   const maxFiles = Math.max(2, Math.min(24, input.maxFiles ?? 10));

@@ -16,6 +16,20 @@ import { convertReferral } from "@/features/referrals/referrals";
 import { fulfilCreditPackagePurchase, getCreditPackage } from "@/features/credits/credits";
 import { requireBillingProfileForPayment } from "@/features/billing/gate";
 import { handlePaymentSuccessInvoice } from "@/features/billing/invoices";
+import { emitEmailEvent } from "@getlayers/email-core";
+
+async function emitBillingEmail(eventKey: string, orgId: string, variables: Record<string, unknown>, idempotencyKey: string, userId?: string | null): Promise<void> {
+  try {
+    await emitEmailEvent(eventKey, {
+      orgId,
+      ...(userId ? { userId } : {}),
+      variables: { ...variables, orgId, ...(userId ? { userId } : {}) },
+      idempotencyKey,
+    });
+  } catch {
+    // Email orchestration is durable in the outbox and must never fail payment processing.
+  }
+}
 
 type BillingOptionId = "monthly" | "yearly" | "lifetime";
 
@@ -264,6 +278,7 @@ async function activateSubscription(input: {
   periodStart?: string | null;
   periodEnd?: string | null;
   source: "checkout" | "webhook" | "reconcile" | "manual";
+  suppressActivationEmail?: boolean;
 }): Promise<OrganizationRow> {
   const store = getStore();
   const org = await store.requireOrg(input.orgId);
@@ -324,6 +339,9 @@ async function activateSubscription(input: {
     resource_id: org.id,
     metadata: { plan: input.plan, billingOption: input.billingOption, source: input.source, periodEnd },
   });
+  if (!input.suppressActivationEmail) {
+    await emitBillingEmail("billing.subscription_activated", org.id, { plan_name: getPlan(input.plan).name, billing_date: periodEnd ?? "", amount_paid: String(optionFor(input.plan, input.billingOption).amountInr), cta_url: `${env.appUrl}/dashboard/billing`, billing_url: `${env.appUrl}/dashboard/billing` }, `billing.subscription_activated:${org.id}:${periodStart}:${input.plan}`);
+  }
   return updated;
 }
 
@@ -358,6 +376,7 @@ async function applyPostPaymentEffects(input: {
         const base = org.plan_current_period_end ? Date.parse(org.plan_current_period_end) : Date.now();
         const extended = new Date(Math.max(base, Date.now()) + trialDays * 24 * 60 * 60 * 1000).toISOString();
         await store.updateOrg(input.orgId, { plan_current_period_end: extended });
+        await emitBillingEmail("billing.trial_started", input.orgId, { plan_name: getPlan(input.plan).name, trial_days: String(trialDays), billing_date: extended, cta_url: `${env.appUrl}/dashboard/billing` }, `billing.trial_started:${input.paymentId}:${trialDays}`, input.userId);
       }
       await store.writeAudit({
         org_id: input.orgId,
@@ -654,6 +673,7 @@ export async function activateDemoPlan(auth: AuthContext, plan: PlanId, billingO
     resource_id: auth.orgId,
     metadata: { plan, billingOption, amountInr: option.amountInr },
   });
+  await emitBillingEmail("billing.subscription_activated", auth.orgId, { plan_name: getPlan(plan).name, billing_date: periodEnd ?? "", amount_paid: `INR ${option.amountInr.toFixed(2)}`, cta_url: `${env.appUrl}/dashboard/billing`, billing_url: `${env.appUrl}/dashboard/billing` }, `billing.subscription_activated:${auth.orgId}:demo:${periodEnd ?? Date.now()}`, auth.userId);
   return org;
 }
 
@@ -702,6 +722,9 @@ export async function applyRazorpayWebhook(eventName: string, eventId: string, p
           periodEnd,
           source: "webhook",
         });
+        if (ctx.existing && ctx.existing.plan !== ctx.plan) {
+          await emitBillingEmail("billing.plan_changed", ctx.orgId, { plan_name: getPlan(ctx.plan).name, billing_date: periodEnd ?? "", cta_url: `${env.appUrl}/dashboard/billing` }, `billing.plan_changed:${String(sub.id)}:${eventId}`);
+        }
       } else if (["cancelled", "paused", "expired", "halted"].includes(status)) {
         await store.recordSubscription({
           org_id: ctx.orgId,
@@ -714,6 +737,8 @@ export async function applyRazorpayWebhook(eventName: string, eventId: string, p
         });
         await store.updateOrgPlan({ orgId: ctx.orgId, plan: "free", status: "active", source: "razorpay", periodEnd: null });
         await store.writeAudit({ org_id: ctx.orgId, actor_user_id: null, action: "billing.updated_downgrade", resource_type: "subscription", resource_id: String(sub.id), metadata: { eventId, status } });
+        const key = status === "expired" || status === "halted" ? "billing.subscription_expired" : "billing.subscription_cancelled";
+        await emitBillingEmail(key, ctx.orgId, { plan_name: getPlan(ctx.plan).name, billing_date: String(sub.current_end ? new Date(Number(sub.current_end) * 1000).toISOString() : ""), cancel_date: String(sub.current_end ? new Date(Number(sub.current_end) * 1000).toISOString() : ""), cta_url: `${env.appUrl}/dashboard/billing`, renewal_url: `${env.appUrl}/dashboard/billing` }, `${key}:${String(sub.id)}:${eventId}`);
       }
       break;
     }
@@ -736,6 +761,7 @@ export async function applyRazorpayWebhook(eventName: string, eventId: string, p
         periodStart,
         periodEnd,
         source: "webhook",
+        suppressActivationEmail: eventName === "subscription.charged",
       });
       if (chargedPaymentId && eventName === "subscription.charged") {
         const subIntent = await store.getOne<CheckoutIntentRow>("billing_checkout_intents", { provider_subscription_id: String(sub.id) });
@@ -757,6 +783,9 @@ export async function applyRazorpayWebhook(eventName: string, eventId: string, p
         const paidAmount = paymentEntity?.amount !== undefined && paymentEntity?.amount !== null
           ? Number(paymentEntity.amount) / 100
           : optionFor(ctx.plan, ctx.billingOption).amountInr;
+        if (eventName === "subscription.charged") {
+          await emitBillingEmail("billing.payment_succeeded", ctx.orgId, { plan_name: getPlan(ctx.plan).name, amount_paid: `INR ${paidAmount.toFixed(2)}`, billing_date: periodEnd ?? "", cta_url: `${env.appUrl}/dashboard/billing`, billing_url: `${env.appUrl}/dashboard/billing` }, `billing.payment_succeeded:${chargedPaymentId}`);
+        }
         const subscriptionDescription = `${getPlan(ctx.plan).name} plan (${ctx.billingOption})`;
         await handlePaymentSuccessInvoice({
           orgId: ctx.orgId,
@@ -799,6 +828,7 @@ export async function applyRazorpayWebhook(eventName: string, eventId: string, p
         resource_id: String(sub.id),
         metadata: { eventId, fromPlan: ctx.existing?.plan ?? null },
       });
+      await emitBillingEmail("billing.subscription_cancelled", ctx.orgId, { plan_name: getPlan(ctx.plan).name, cancel_date: String(ctx.existing?.current_period_end ?? ""), cta_url: `${env.appUrl}/dashboard/billing` }, `billing.subscription_cancelled:${String(sub.id)}:${eventId}`);
       break;
     }
     case "order.paid":
@@ -884,6 +914,9 @@ export async function applyRazorpayWebhook(eventName: string, eventId: string, p
         });
         if (paymentId) {
           const credits = Number((intent.metadata as Record<string, unknown> | undefined)?.credits ?? intent.metadata ?? 0);
+          if (Number.isFinite(credits) && credits > 0) {
+            await emitBillingEmail("promo.credits_granted", intentOrgId, { credits_granted: String(credits), cta_url: `${env.appUrl}/dashboard/credits` }, `promo.credits_granted:${paymentId}`);
+          }
           const creditDescription = Number.isFinite(credits) && credits > 0 ? `Credit package - ${credits} credits` : "Credit package purchase";
           await handlePaymentSuccessInvoice({
             orgId: intentOrgId,
@@ -971,6 +1004,7 @@ export async function applyRazorpayWebhook(eventName: string, eventId: string, p
           resource_id: payment?.id ?? eventId,
           metadata: { eventId, reason: payment?.error_description ?? "Payment failed", amount: payment?.amount ?? null },
         });
+        await emitBillingEmail("billing.payment_failed", String(orgId), { plan_name: String(payment?.notes?.plan ?? "Pro"), amount_due: payment?.amount !== undefined ? `INR ${(Number(payment.amount) / 100).toFixed(2)}` : "", failure_reason: String(payment?.error_description ?? "Payment failed"), retry_url: `${env.appUrl}/dashboard/billing`, cta_url: `${env.appUrl}/dashboard/billing` }, `billing.payment_failed:${String(payment?.id ?? eventId)}`);
       }
       break;
     }

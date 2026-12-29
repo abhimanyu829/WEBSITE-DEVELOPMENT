@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { requireAuthContext } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
-import { listStudioSessionSkills, pinStudioSkill } from "@/features/phase36/admin-services";
+import { listStudioAvailableSkills, listStudioSessionSkills, pinStudioSkill } from "@/features/phase36/admin-services";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +15,9 @@ export async function GET(request: Request) {
   try {
     const auth = await requireAuthContext();
     const url = new URL(request.url);
+    if (url.searchParams.get("available") === "1") {
+      return jsonOk({ skills: await listStudioAvailableSkills() });
+    }
     const sessionId = url.searchParams.get("sessionId");
     if (!sessionId) return jsonOk({ skills: [] });
     const skills = await listStudioSessionSkills(auth, sessionId);

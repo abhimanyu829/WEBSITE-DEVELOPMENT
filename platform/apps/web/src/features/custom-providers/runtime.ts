@@ -131,6 +131,7 @@ export async function callCustomProviderWithUsage(input: {
   temperature?: number;
   stream?: boolean;
   responseFormat?: { type: "json_object" | "text" };
+  tools?: Array<{ name: string; description: string; schema: unknown }>;
   requestId?: string | null;
   deps?: CustomProviderRuntimeServiceDeps;
 }): Promise<{ content: string; toolCalls?: Array<{ name: string; arguments: unknown }>; tokenInput: number; tokenOutput: number; finishReason: string }> {
@@ -172,6 +173,7 @@ export async function callCustomProviderWithUsage(input: {
       ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
       ...(input.stream !== undefined ? { stream: input.stream } : {}),
       ...(input.responseFormat ? { responseFormat: input.responseFormat } : {}),
+      ...(input.tools && input.tools.length > 0 ? { tools: input.tools } : {}),
     });
     await recordCustomProviderUsage({
       orgId: input.orgId,
@@ -299,7 +301,12 @@ export async function runCustomProviderAgentModel(input: {
   contextText: string;
   maxTokens: number;
   deps?: CustomProviderRuntimeServiceDeps;
-}): Promise<{ summary: string; toolCalls: ProposedToolCall[]; tokenInput: number; tokenOutput: number; provider: string; modelId: string } | null> {
+  /** Native function-calling schemas (e.g. harness tool catalog). */
+  nativeTools?: Array<{ name: string; description: string; schema: unknown }>;
+  /** When set, these raw tool ids are accepted in addition to the legacy agent tool names. */
+  rawToolNames?: string[];
+  systemPrompt?: string;
+}): Promise<{ summary: string; toolCalls: ProposedToolCall[]; tokenInput: number; tokenOutput: number; provider: string; modelId: string; finishReason?: string } | null> {
   let resolved: ResolvedModelEndpoint | null;
   try {
     resolved = await resolveCustomEndpointForOrg({ orgId: input.orgId, modelId: input.modelId, ...(input.deps ? { deps: input.deps } : {}) });
@@ -308,39 +315,63 @@ export async function runCustomProviderAgentModel(input: {
     return null;
   }
   if (!resolved) return null;
-  const user = `${input.contextText}\n\nUSER REQUEST (authorized):\n${input.prompt}\n\nReturn JSON only.`;
+  const rawAllowed = new Set(input.rawToolNames ?? []);
+  const hasNativeTools = Boolean(input.nativeTools && input.nativeTools.length > 0);
+  const user = `${input.contextText}\n\nUSER REQUEST (authorized):\n${input.prompt}\n\nReturn only JSON (or call the provided tools).`;
   let chat;
   try {
     chat = await callCustomProviderWithUsage({
       orgId: input.orgId,
       resolved,
       messages: [
-        { role: "system", content: AGENT_SYSTEM_PROMPT },
+        { role: "system", content: input.systemPrompt ?? AGENT_SYSTEM_PROMPT },
         { role: "user", content: user },
       ],
+      ...(hasNativeTools ? { tools: input.nativeTools } : {}),
       maxTokens: Math.min(4000, input.maxTokens, Number(resolved.planPolicy.max_tokens_per_request ?? 12000) || 12000),
       temperature: 0.1,
-      responseFormat: { type: "json_object" },
+      ...(hasNativeTools ? {} : { responseFormat: { type: "json_object" as const } }),
       ...(input.deps ? { deps: input.deps } : {}),
     });
   } catch (error) {
     if (error instanceof AppError && (error.code === "RATE_LIMITED" || error.code === "FEATURE_RESTRICTED")) throw error;
     return null;
   }
-  let parsed: { summary?: string; toolCalls?: Array<{ tool?: string; args?: Record<string, unknown> }> };
-  try {
-    parsed = JSON.parse(chat.content) as typeof parsed;
-  } catch {
-    return null;
+  let parsed: { summary?: string; toolCalls?: Array<{ tool?: string; args?: Record<string, unknown> }> } = {};
+  if (chat.content.trim()) {
+    try {
+      parsed = JSON.parse(chat.content) as typeof parsed;
+    } catch {
+      if (!chat.toolCalls || chat.toolCalls.length === 0) return null;
+    }
   }
-  const safeSummary = sanitizeAgentSummary(parsed.summary ?? "Task completed.");
+  const safeSummary = sanitizeAgentSummary(parsed.summary ?? (chat.toolCalls && chat.toolCalls.length > 0 ? "Selected tool actions." : "Task completed."));
   const validated = validateAgentResponse({ summary: safeSummary.summary });
   const updateAliasPattern = /^(update_|add_column$|add_index$|add_constraint$|update_query$)/;
   const toolCalls: ProposedToolCall[] = [];
-  for (const call of parsed.toolCalls ?? []) {
-    const originalTool = String(call?.tool ?? "");
-    if (!originalTool || !ALLOWED_AGENT_TOOLS.has(originalTool)) continue;
-    const rawArgs = call.args && typeof call.args === "object" ? call.args : {};
+  const nativeCalls = (chat.toolCalls ?? []).map((call) => {
+    let args: Record<string, unknown> = {};
+    if (call.arguments && typeof call.arguments === "object" && !Array.isArray(call.arguments)) args = call.arguments as Record<string, unknown>;
+    else if (typeof call.arguments === "string") {
+      try {
+        const value = JSON.parse(call.arguments) as unknown;
+        if (value && typeof value === "object" && !Array.isArray(value)) args = value as Record<string, unknown>;
+      } catch {
+        args = {};
+      }
+    }
+    return { tool: call.name, args };
+  });
+  const allCalls = [...(parsed.toolCalls ?? []).map((call) => ({ tool: String(call?.tool ?? ""), args: call?.args && typeof call.args === "object" ? call.args : {} })), ...nativeCalls];
+  for (const call of allCalls) {
+    const originalTool = String(call.tool ?? "");
+    if (!originalTool) continue;
+    if (rawAllowed.has(originalTool)) {
+      toolCalls.push({ tool: originalTool, kind: "internal", args: call.args });
+      continue;
+    }
+    if (!ALLOWED_AGENT_TOOLS.has(originalTool)) continue;
+    const rawArgs = call.args;
     if (originalTool === "use_connector") {
       toolCalls.push({ tool: "connector.use", kind: "connector", args: rawArgs });
       continue;
@@ -361,6 +392,7 @@ export async function runCustomProviderAgentModel(input: {
     tokenOutput: chat.tokenOutput,
     provider: resolved.providerKey,
     modelId: resolved.modelId,
+    finishReason: chat.finishReason,
   };
 }
 

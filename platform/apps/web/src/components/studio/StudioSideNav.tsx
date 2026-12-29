@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 
 export interface StudioNavLink {
   href: string;
@@ -11,6 +11,8 @@ export interface StudioNavLink {
 
 export function StudioSideNav({ links, projectName, projectId }: { links: StudioNavLink[]; projectName: string; projectId: string }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const activeTab = searchParams.get("tab");
   const base = `/studio/editor/${projectId}`;
   const groups = Array.from(new Set(links.map((link) => link.group)));
   return (
@@ -24,8 +26,10 @@ export function StudioSideNav({ links, projectName, projectId }: { links: Studio
         <div key={group} style={{ display: "grid", gap: 4 }}>
           <span className="nav-label">{group}</span>
           {links.filter((link) => link.group === group).map((link) => {
-            const exact = link.href === base;
-            const active = exact ? pathname === link.href : pathname === link.href || pathname.startsWith(`${link.href}/`);
+            const [linkPath = "", linkQuery = ""] = link.href.split("?");
+            const linkTab = new URLSearchParams(linkQuery).get("tab");
+            const pathMatches = linkPath === base ? pathname === linkPath : pathname === linkPath || pathname.startsWith(`${linkPath}/`);
+            const active = pathMatches && (linkTab ? activeTab === linkTab : linkTab === null && !(linkPath.endsWith("/integrations") && activeTab));
             return (
               <Link key={link.href} href={link.href} className={`btn btn-sm ${active ? "btn-primary" : "btn-ghost"}`} style={{ justifyContent: "flex-start" }}>
                 {link.label}

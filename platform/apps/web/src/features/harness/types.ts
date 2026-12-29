@@ -90,7 +90,7 @@ export interface HarnessModelTurnInput {
   prompt: string;
   objective: string;
   contextText: string;
-  toolCatalog: Array<{ id: string; name: string; description: string; category: string; risk: string; inputSchemaHint: string }>;
+  toolCatalog: Array<{ id: string; name: string; description: string; category: string; risk: string; readOnly?: boolean; inputSchemaHint: string }>;
   history: Array<Record<string, unknown>>;
   turn: number;
   maxTurns: number;

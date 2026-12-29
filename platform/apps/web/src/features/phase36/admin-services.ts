@@ -139,6 +139,27 @@ export async function listStudioSessionSkills(auth: AuthContext, sessionId: stri
   return resolveSkillsForSession({ orgId: auth.orgId, sessionId });
 }
 
+/** Public (non-admin) list of approved/built-in skills available to pin in Studio. */
+export async function listStudioAvailableSkills(): Promise<Array<Record<string, unknown>>> {
+  await ensurePhase36Seeds();
+  return (await listSkillRegistry())
+    .filter((skill) => Boolean(skill.current_version_id))
+    .map((skill) => {
+      const versions = Array.isArray(skill.versions) ? (skill.versions as Array<Record<string, unknown>>) : [];
+      const current = versions.find((version) => String(version.id) === String(skill.current_version_id));
+      return {
+        key: String(skill.key),
+        name: String(skill.name),
+        description: String(skill.description ?? ""),
+        tier: String(skill.tier ?? "standard"),
+        status: String(skill.status ?? "approved"),
+        current_version_id: skill.current_version_id ?? null,
+        current_version: current?.version ?? null,
+        updated_at: skill.updated_at ?? null,
+      };
+    });
+}
+
 /* ------------------------------- Prompts ------------------------------- */
 
 export async function listAdminPrompts(auth: AuthContext): Promise<Record<string, unknown>> {

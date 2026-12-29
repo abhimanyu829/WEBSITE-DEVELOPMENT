@@ -18,7 +18,7 @@ export function SkillsPanel({ sessionId }: { sessionId: string }) {
   async function load() {
     const [sessionSkills, registry, templates] = await Promise.all([
       apiRequest<{ skills: Array<Record<string, unknown>> }>(`/api/studio/skills?sessionId=${encodeURIComponent(sessionId)}`),
-      apiRequest<{ skills: Array<Record<string, unknown>> }>("/api/admin/skills"),
+      apiRequest<{ skills: Array<Record<string, unknown>> }>("/api/studio/skills?available=1"),
       apiRequest<{ templates: Array<Record<string, unknown>> }>("/api/studio/prompts"),
     ]);
     if (sessionSkills.ok && sessionSkills.data) setPinned(sessionSkills.data.skills ?? []);

@@ -202,6 +202,30 @@ export async function executeStudioTool(tool: string, ctx: StudioToolContext, ar
         ctx.patchAttempts.push({ path: validation.path, searchHash: "", replaceHash: validation.replaceHash ?? "", result: "applied" });
         return ok(tool, `${exists ? "Updated" : "Created"} ${validation.path} (${content.length} bytes).`, { path: validation.path, created: !exists, bytes: content.length }, [validation.path]);
       }
+      case "delete_file": {
+        const path = requireString(args, "path");
+        if (!ctx.allowedBackend && isBackendFilePath(path)) {
+          ctx.securityEvents.push({ type: "policy_denied", detail: { tool, path: path.slice(0, 160), reason: "backend_not_allowed" } });
+          ctx.patchAttempts.push({ path, searchHash: "", replaceHash: "", result: "failed", errorCode: "BACKEND_NOT_ALLOWED" });
+          return fail(tool, "BACKEND_NOT_ALLOWED", "Server/API files cannot be deleted in a static template.");
+        }
+        const pathValidation = validatePatchPath(path);
+        if (!pathValidation.ok || !pathValidation.path) {
+          ctx.patchAttempts.push({ path, searchHash: "", replaceHash: "", result: "failed", ...(pathValidation.code ? { errorCode: pathValidation.code } : {}) });
+          return fail(tool, pathValidation.code ?? "PATH_INVALID", pathValidation.message ?? "Invalid project path.");
+        }
+        if (pathValidation.path === "index.html") {
+          ctx.patchAttempts.push({ path: pathValidation.path, searchHash: "", replaceHash: "", result: "failed", errorCode: "PATH_BLOCKED" });
+          return fail(tool, "PATH_BLOCKED", "index.html is the entry page and cannot be deleted.");
+        }
+        if (!ctx.files.some((file) => file.path === pathValidation.path)) {
+          ctx.patchAttempts.push({ path: pathValidation.path, searchHash: "", replaceHash: "", result: "failed", errorCode: "FILE_NOT_FOUND" });
+          return fail(tool, "FILE_NOT_FOUND", `File ${pathValidation.path} does not exist.`);
+        }
+        ctx.setFiles(ctx.files.filter((file) => file.path !== pathValidation.path));
+        ctx.patchAttempts.push({ path: pathValidation.path, searchHash: "", replaceHash: "", result: "applied" });
+        return ok(tool, `Deleted ${pathValidation.path}.`, { path: pathValidation.path, deleted: true }, [pathValidation.path]);
+      }
       case "run_terminal": {
         const command = String(args.command ?? args.cmd ?? "").trim();
         const cwd = typeof args.cwd === "string" && args.cwd ? args.cwd : "/workspace";

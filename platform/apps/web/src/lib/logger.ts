@@ -1,4 +1,4 @@
-import { enterRequestContext, getLogger, newRequestId } from "@getlayers/observability";
+import { enterRequestContext, getLogger, getRequestContext, newRequestId } from "@getlayers/observability";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -10,7 +10,20 @@ const webLogger = getLogger("web");
  * Extra fields are merged as structured context (never string concatenation).
  */
 export function logEvent(level: LogLevel, message: string, fields: Record<string, unknown> = {}): void {
-  webLogger[level](fields, message);
+  // Explicitly merge the AsyncLocalStorage request context so child loggers and
+  // structured callers always carry requestId/orgId/userId, even across boundaries
+  // where pino's mixin would otherwise be bypassed.
+  const store = getRequestContext();
+  const context: Record<string, unknown> = store
+    ? {
+        requestId: store.requestId,
+        ...(typeof store.orgId === "string" && store.orgId ? { orgId: store.orgId } : {}),
+        ...(typeof store.userId === "string" && store.userId ? { userId: store.userId } : {}),
+        ...(typeof store.projectId === "string" && store.projectId ? { projectId: store.projectId } : {}),
+        ...(typeof store.route === "string" && store.route ? { route: store.route } : {}),
+      }
+    : {};
+  webLogger[level]({ ...context, ...fields }, message);
 }
 
 export { newRequestId };

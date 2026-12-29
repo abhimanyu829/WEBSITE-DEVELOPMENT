@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { requireStudioAuth, featureAllowedForAuth, studioProject } from "@/features/studio/guard";
-import { ensureStudioSession, projectSummaryForStudio } from "@/features/studio/session-bootstrap";
+import { resolveStudioSession, projectSummaryForStudio } from "@/features/studio/session-bootstrap";
 import { listAgentTasks } from "@/features/agent/tasks";
 import { StudioPreviewPane } from "@/components/studio/StudioPreviewPane";
 import { StudioInstructionPanel } from "@/components/studio/StudioInstructionPanel";
@@ -16,7 +16,7 @@ export default async function StudioWorkspacePage({ params }: { params: Promise<
   const { projectId } = await params;
   const auth = await requireStudioAuth(`/studio/editor/${projectId}`);
   await studioProject(auth, projectId);
-  const session = await ensureStudioSession(auth, projectId);
+  const session = await resolveStudioSession(auth, projectId);
   const [visual, aiAgent, preview, terminal, connectors, mcp, skills, deploy] = await Promise.all([
     featureAllowedForAuth(auth, "studio.editor.visual_mode"),
     featureAllowedForAuth(auth, "studio.editor.ai_agent"),

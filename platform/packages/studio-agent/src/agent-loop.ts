@@ -14,6 +14,14 @@ import { createStudioToolContext, executeStudioTool } from "./tools/executor";
 import type { StudioToolContext } from "./tools/types";
 import { verifyStudioEdit, type StudioVerification } from "./verifier";
 
+export interface StudioToolResultFeedback {
+  tool: string;
+  ok: boolean;
+  summary: string;
+  data?: Record<string, unknown>;
+  errorCode?: string | null;
+}
+
 export interface StudioModelPlannerInput {
   contextText: string;
   prompt: string;
@@ -22,6 +30,10 @@ export interface StudioModelPlannerInput {
   attempt: number;
   feedback: string | null;
   tools: readonly string[];
+  /** Iterative loop state within an attempt (model->tool->result->model). */
+  step?: number;
+  maxSteps?: number;
+  toolResults?: StudioToolResultFeedback[];
 }
 
 export interface StudioModelPlannerOutput {
@@ -30,6 +42,8 @@ export interface StudioModelPlannerOutput {
   tokenOutput?: number;
   costEstimate?: number;
   provider?: string;
+  /** Native function-call responses (OpenAI/Anthropic/Google style). */
+  toolCalls?: Array<{ name: string; arguments: unknown }>;
 }
 
 export interface StudioAgentInput {
@@ -135,6 +149,34 @@ function scanFilesForInjection(files: ProjectFile[]): { code: string; path: stri
     if (/\bcurl\s+https?:\/\/evil\.com\b/i.test(text)) return { code: "file_malicious_command", path: file.path };
   }
   return null;
+}
+
+function nativeCallsToProtocolText(calls: Array<{ name: string; arguments: unknown }>, summary: string): string {
+  const actions = calls.map((call) => {
+    let args: Record<string, unknown> = {};
+    if (call.arguments && typeof call.arguments === "object" && !Array.isArray(call.arguments)) args = call.arguments as Record<string, unknown>;
+    else if (typeof call.arguments === "string") {
+      try {
+        const parsed = JSON.parse(call.arguments) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) args = parsed as Record<string, unknown>;
+      } catch {
+        args = {};
+      }
+    }
+    return { tool: call.name, args };
+  });
+  return JSON.stringify({ summary, actions });
+}
+
+function isExplanationRequest(prompt: string): boolean {
+  const text = String(prompt ?? "").toLowerCase();
+  const explanation = /\b(explain|describe|walk me through|how does|how do|what does|what is|why does|why is|summari[sz]e|analy[sz]e|review|tell me about|where is|which file)\b/.test(text);
+  const mutation = /\b(change|update|add|create|remove|delete|fix|rename|replace|move|make|style|design|build|implement|insert|hide|show|set)\b/.test(text);
+  return explanation && !mutation;
+}
+
+function isHonestNoOpSummary(summary: string): boolean {
+  return /\b(already exists|already present|already interactive|no changes were|no file changes|no edit was (?:needed|required)|nothing to change|not needed|is already)\b/i.test(summary);
 }
 
 function appliedChanges(initial: Map<string, string>, files: ProjectFile[]): StudioAgentResult["changed"] {
@@ -276,7 +318,9 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
     verificationOptions: { ...baseOptions, skipHeaderCheck: baseOptions.skipHeaderCheck },
   });
 
-  const runAction = async (action: StudioAction, attemptIndex: number): Promise<{ ok: boolean; errorCode?: string; summary: string }> => {
+  let lastToolResults: StudioToolResultFeedback[] = [];
+
+  const runAction = async (action: StudioAction, attemptIndex: number): Promise<{ ok: boolean; errorCode?: string; summary: string; data?: Record<string, unknown> }> => {
     const result = await executeStudioTool(action.tool, ctx, action.args);
     const argsSummary: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(action.args ?? {})) {
@@ -291,7 +335,7 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
         await safeHook(input.onSecurityEvent ? () => input.onSecurityEvent!({ type: event.type, detail: event.detail }) : undefined);
       }
     }
-    return { ok: result.ok, ...(result.errorCode ? { errorCode: result.errorCode } : {}), summary: result.summary };
+    return { ok: result.ok, ...(result.errorCode ? { errorCode: result.errorCode } : {}), summary: result.summary, ...(result.data ? { data: result.data } : {}) };
   };
 
   let planSummary = deterministicIntent.summary;
@@ -299,6 +343,8 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
   let gracefulRefusal = false;
   let verificationOptions = baseOptions;
   let completed = false;
+  let honestFailure: string | null = null;
+  let lastActionFailure: string | null = null;
   const maxAttempts = Math.max(1, Math.min(3, input.maxAttempts ?? 3));
 
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
@@ -307,7 +353,11 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
       prompt: input.prompt,
       files: ctx.files,
       ...(input.model?.contextWindow ? { modelContextWindow: input.model.contextWindow } : {}),
-      ...(input.model?.maxTokens ? { maxContextTokens: Math.min(6000, Math.max(1200, input.model.maxTokens)) } : {}),
+      ...(input.model?.contextWindow
+        ? { maxContextTokens: Math.max(2000, Math.min(60_000, Math.floor(input.model.contextWindow * 0.45))) }
+        : input.model?.maxTokens
+          ? { maxContextTokens: Math.max(2000, Math.min(60_000, Math.max(6000, input.model.maxTokens * 2))) }
+          : {}),
       lastBuild: ctx.buildHistory.length > 0 ? { ok: ctx.buildHistory[ctx.buildHistory.length - 1]!.ok, summary: ctx.buildHistory[ctx.buildHistory.length - 1]!.issues.join("; ") } : null,
       lastScreenshot: ctx.lastScreenshot ? { summary: ctx.lastScreenshot.summary } : null,
       recentDiffs: ctx.patchAttempts.slice(-6).map((p) => `${p.result}:${p.path}`),
@@ -319,7 +369,9 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
 
     let actionsToRun: StudioAction[] = [];
     let retryThisAttempt = false;
+    let parseRetry = false;
     let actionFailure: string | null = null;
+    const currentStepResults: StudioToolResultFeedback[] = [];
 
     if (input.modelPlanner) {
       // On retry after a failed rename verification, run deterministic multi-file rename
@@ -338,8 +390,14 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
           planSummary = fallbackPlan.summary || planSummary;
         }
       }
-      let plannerOutput: StudioModelPlannerOutput | null = null;
-      if (actionsToRun.length === 0) {
+      // Genuine iterative model -> tool -> result -> model loop within an attempt for
+      // read-only/inspection steps, bounded by maxModelSteps. Mutation steps proceed to
+      // build/verification and repairs come back through the next attempt with real tool data.
+      const maxModelSteps = 4;
+      let modelStep = 0;
+      while (actionsToRun.length === 0 && modelStep < maxModelSteps) {
+        const stepResults = modelStep === 0 ? lastToolResults : currentStepResults;
+        let plannerOutput: StudioModelPlannerOutput | null = null;
         try {
           const safeModelFiles = ctx.files.filter((file) => !isSensitivePath(file.path));
           plannerOutput = await input.modelPlanner({
@@ -348,8 +406,11 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
             files: safeModelFiles,
             allowedBackend,
             attempt,
-            feedback,
+            feedback: attempt === 0 && modelStep === 0 ? feedback : feedback,
             tools: STUDIO_TOOL_NAMES,
+            step: modelStep,
+            maxSteps: maxModelSteps,
+            toolResults: stepResults.slice(-8),
           });
           const rawInput = Number(plannerOutput.tokenInput ?? 0);
           const rawOutput = Number(plannerOutput.tokenOutput ?? 0);
@@ -367,19 +428,62 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
           const raw = error instanceof Error ? error.message : "Model planner failed.";
           feedback = /provider|sandbox|returned \d{3}/i.test(raw) ? "Model planner was temporarily unavailable. Retry." : raw.slice(0, 400);
           await setStage("retrying", "failed", feedback);
-          continue;
+          parseRetry = true;
+          break;
         }
         try {
-          const parsed = parseSmallModelResponse(plannerOutput.text);
+          let parsed: ReturnType<typeof parseSmallModelResponse>;
+          try {
+            parsed = parseSmallModelResponse(plannerOutput.text);
+          } catch (parseError) {
+            if (plannerOutput.toolCalls && plannerOutput.toolCalls.length > 0) {
+              parsed = parseSmallModelResponse(nativeCallsToProtocolText(plannerOutput.toolCalls, "Planned Studio edit."));
+            } else {
+              throw parseError;
+            }
+          }
+          if (parsed.actions.length === 0 && plannerOutput.toolCalls && plannerOutput.toolCalls.length > 0) {
+            parsed = parseSmallModelResponse(nativeCallsToProtocolText(plannerOutput.toolCalls, parsed.summary || "Planned Studio edit."));
+          }
           planSummary = parsed.summary || planSummary;
-          actionsToRun = parsed.actions;
+          const candidate = parsed.actions;
+          const mutates = candidate.some((action) => action.tool === "write_patch" || action.tool === "write_file" || action.tool === "delete_file");
+          if (!mutates && candidate.length > 0) {
+            const stepStarted = currentStepResults.length;
+            for (const action of candidate) {
+              const result = await runAction(action, attempt);
+              currentStepResults.push({ tool: action.tool, ok: result.ok, summary: result.summary, ...(result.data ? { data: result.data } : {}), ...(result.errorCode ? { errorCode: result.errorCode } : {}) });
+              if (!result.ok) {
+                if (result.errorCode === "PATH_BLOCKED" || result.errorCode === "BACKEND_NOT_ALLOWED" || result.errorCode === "COMMAND_DENIED" || result.errorCode === "EGRESS_DENIED") {
+                  return blockedResult(result.errorCode ?? "POLICY_DENIED", result.summary, "Blocked by the Studio security policy: secret access, backend changes on static templates and unauthorized commands are not permitted.");
+                }
+                actionFailure = `Action ${action.tool} failed: ${result.summary}`;
+                feedback = actionFailure;
+                retryThisAttempt = true;
+                break;
+              }
+            }
+            lastToolResults = currentStepResults.slice(-12);
+            if (retryThisAttempt) {
+              await setStage("retrying", "completed", actionFailure ?? "Retrying action after tool failure.");
+              break;
+            }
+            feedback = `Tool results: ${currentStepResults.slice(stepStarted).map((r) => `${r.tool} ${r.ok ? "ok" : "failed"}: ${r.summary}`).join("; ").slice(0, 1200)}`;
+            modelStep += 1;
+            continue;
+          }
+          actionsToRun = candidate;
+          break;
         } catch (error) {
           feedback = retryFeedbackForError(error);
           await recordTool({ tool: "protocol_parse", ok: false, errorCode: error instanceof SmallModelProtocolError ? error.code : "PROTOCOL_ERROR", summary: feedback, attempt });
           await setStage("retrying", "completed", `Model protocol retry: ${feedback}`);
-          continue;
+          parseRetry = true;
+          break;
         }
       }
+      if (parseRetry) continue;
+      if (retryThisAttempt) continue;
       if (actionsToRun.length === 0 && (baseOptions.expectedTexts.length > 0 || baseOptions.expectDarkBackground || baseOptions.expectAbout)) {
         if (deterministicIntent.actions.length > 0) {
           actionsToRun = deterministicIntent.actions;
@@ -419,16 +523,19 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
     await setStage("editing", "running", actionsToRun.length > 0 ? `Editing ${Array.from(new Set(actionsToRun.map((a) => String(a.args.path ?? "")).filter(Boolean))).slice(0, 3).join(", ") || "project"}...` : "No file changes required.");
     for (const action of actionsToRun) {
       const result = await runAction(action, attempt);
+      currentStepResults.push({ tool: action.tool, ok: result.ok, summary: result.summary, ...(result.data ? { data: result.data } : {}), ...(result.errorCode ? { errorCode: result.errorCode } : {}) });
       if (!result.ok) {
         if (result.errorCode === "PATH_BLOCKED" || result.errorCode === "BACKEND_NOT_ALLOWED" || result.errorCode === "COMMAND_DENIED" || result.errorCode === "EGRESS_DENIED") {
           return blockedResult(result.errorCode ?? "POLICY_DENIED", result.summary, "Blocked by the Studio security policy: secret access, backend changes on static templates and unauthorized commands are not permitted.");
         }
         actionFailure = `Action ${action.tool} failed: ${result.summary}`;
+        lastActionFailure = actionFailure;
         feedback = actionFailure;
         retryThisAttempt = true;
         break;
       }
     }
+    lastToolResults = currentStepResults.slice(-12);
     if (retryThisAttempt) {
       await setStage("retrying", "completed", actionFailure ?? "Retrying action after tool failure.");
       continue;
@@ -465,6 +572,17 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
     await setStage("verifying", verification.ok ? "completed" : "failed", verification.ok ? `Verified: ${verification.domChecks.expectedTexts.length} text, ${verification.visionChecks.checked ? "pixel" : "DOM"} and smoke checks.` : verification.failedReasons.slice(0, 3).join(" "));
 
     if (verification.ok) {
+      const stagedChanges = appliedChanges(initialMap, ctx.files);
+      if (stagedChanges.length === 0 && !gracefulRefusal && !isExplanationRequest(input.prompt) && !isHonestNoOpSummary(planSummary)) {
+        if (attempt < maxAttempts - 1 && input.modelPlanner) {
+          feedback = `No files were changed. Your previous response (${sanitizeUserSummary(planSummary).slice(0, 200)}) did not modify the project. If the requested target or component really does not exist/is missing, report that honestly with no fake success; otherwise inspect the files with grep/read_file and apply the actual edit with write_patch/write_file.`;
+          await setStage("retrying", "running", "No file changes were applied; requesting a real edit.");
+          continue;
+        }
+        honestFailure = `${sanitizeUserSummary(planSummary) || "No files were changed."} The requested change was not applied because no files were modified.`;
+        completed = true;
+        break;
+      }
       completed = true;
       break;
     }
@@ -504,13 +622,38 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
     };
   }
 
+  if (honestFailure) {
+    const message = `The edit could not be completed: ${honestFailure}`.slice(0, 500);
+    await setStage("completed", "failed", message);
+    await safeHook(input.onRunUpdate ? () => input.onRunUpdate!({ status: "failed", summary: message, error: message, verification: lastVerification }) : undefined);
+    return {
+      status: "failed",
+      taskType,
+      summary: message,
+      userMessage: message,
+      changed: [],
+      files: initialFiles,
+      verification: lastVerification,
+      stages,
+      toolCalls,
+      plan: latestPlan,
+      tokenUsage,
+      recovered,
+      editAttempts,
+      screenshotRefs: lastVerification.screenshotRefs,
+      errorCode: "NO_CHANGES_APPLIED",
+    };
+  }
+
   if (!completed || !lastVerification.ok) {
     const sandboxDown = lastVerification.failedReasons.some((reason) => /temporarily unavailable|workspace unavailable/i.test(reason));
     const userMessage = sandboxDown
       ? "Workspace temporarily unavailable — retry."
       : lastVerification.failedReasons.some((reason) => /restart|unavailable/i.test(reason))
         ? "Workspace was restarted. Your edit was not applied. Retry."
-        : buildFailureUserMessage(lastVerification, "The edit could not be completed.");
+        : lastActionFailure && lastVerification.failedReasons.every((reason) => /not verified yet/i.test(reason))
+          ? `The edit could not be completed: ${lastActionFailure}`.slice(0, 500)
+          : buildFailureUserMessage(lastVerification, "The edit could not be completed.");
     await setStage("completed", "failed", userMessage);
     await safeHook(input.onRunUpdate ? () => input.onRunUpdate!({ status: "failed", summary: userMessage, error: userMessage, verification: lastVerification }) : undefined);
     return {

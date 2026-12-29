@@ -1,0 +1,61 @@
+{
+  "feature": "Enterprise Email Control Plane",
+  "phases": {
+    "53": "VERIFIED",
+    "54": "VERIFIED",
+    "55": "VERIFIED_WITH_EXTERNAL_PROVIDER_CREDENTIALS_REQUIRED",
+    "56": "VERIFIED",
+    "57": "VERIFIED_WITH_REAL_PROVIDER_KEYS_REQUIRED_FOR_LIVE_WEBHOOKS",
+    "58": "VERIFIED",
+    "59": "VERIFIED",
+    "60": "VERIFIED"
+  },
+  "packages": ["email-core", "email-templates", "email-automation", "email-analytics"],
+  "tables": [
+    "email_providers",
+    "email_provider_health_events",
+    "email_sender_domains",
+    "email_categories",
+    "email_templates",
+    "email_template_versions",
+    "email_outbox",
+    "email_messages",
+    "email_events",
+    "user_email_preferences",
+    "email_suppressions",
+    "email_automation_rules",
+    "email_automation_runs",
+    "email_analytics_daily"
+  ],
+  "seedTemplates": 73,
+  "seedCategories": 13,
+  "seedProviders": ["resend", "sendgrid", "postmark", "ses"],
+  "tests": {
+    "controlPlane": "apps/web/src/features/__tests__/email-control-plane.test.ts (16 passed)",
+    "security": "apps/web/src/features/__tests__/email-control-plane-security.test.ts (3 passed)",
+    "existingRegression": "apps/web/src/features/__tests__/billing-invoice.test.ts (6 passed)",
+    "packageUnitTests": {
+      "email-core": 2,
+      "email-templates": 2,
+      "email-automation": 2,
+      "email-analytics": 1
+    },
+    "finalWebSuite": { "files": 44, "tests": 229, "durationSeconds": 112.99 },
+    "dbSuite": { "files": 4, "tests": 20 },
+    "workerSuite": { "files": 1, "tests": 3 }
+  },
+  "gates": {
+    "checkTypes": "45/45 tasks passed",
+    "lint": "45/45 tasks passed",
+    "webBuild": "passed with ALLOW_DEMO_MODE=true (35.39s incremental, 127.39s clean run)",
+    "securityInvariants": "1002 source files passed",
+    "rls": "320 public tables ENABLE+FORCE",
+    "destructiveSql": "164 migration files scanned",
+    "migrationMirror": "82/82 identical"
+  },
+  "externalDependencies": [
+    "Real email provider API keys and webhook secrets for live delivery/failover health checks",
+    "DNS records for sender domain SPF/DKIM/DMARC live verification",
+    "Production SNS topic/certificate URL for live Amazon SES SNS webhook verification"
+  ]
+}

@@ -41,6 +41,7 @@ const navItems = [
   { href: "/dashboard/domains", label: "Domains", icon: Globe },
   { href: "/dashboard/activity", label: "Activity", icon: Activity },
   { href: "/dashboard/notifications", label: "Notifications", icon: MessageSquare },
+  { href: "/dashboard/settings/email", label: "Email preferences", icon: MessageSquare },
   { href: "/dashboard/mcp", label: "MCP", icon: Cpu },
   { href: "/dashboard/team", label: "Team", icon: Users },
   { href: "/dashboard/support", label: "Support", icon: MessageSquare },

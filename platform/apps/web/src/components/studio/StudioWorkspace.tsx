@@ -144,12 +144,25 @@ function agentMeta(message: StudioMessage): { stages?: Array<{ stage: string; st
 function verificationFlags(verification: Record<string, unknown> | undefined): { build: boolean | null; preview: boolean | null; tests: boolean | null } {
   if (!verification) return { build: null, preview: null, tests: null };
   const boolOr = (value: unknown): boolean | null => (typeof value === "boolean" ? value : value === "pass" ? true : value === "fail" ? false : null);
-  if (typeof verification.buildOk === "boolean" || typeof verification.visionPassed === "boolean") {
+  if (
+    typeof verification.buildOk === "boolean" ||
+    typeof verification.visionPassed === "boolean" ||
+    typeof verification.previewOk === "boolean" ||
+    typeof verification.testsOk === "boolean"
+  ) {
     const checks = Array.isArray(verification.smokeTests) ? (verification.smokeTests as Array<{ passed?: boolean }>) : [];
     return {
       build: typeof verification.buildOk === "boolean" ? verification.buildOk : null,
-      preview: typeof verification.visionPassed === "boolean" ? verification.visionPassed : null,
-      tests: checks.length > 0 ? checks.every((c) => c.passed === true) : boolOr(verification.tests),
+      preview:
+        typeof verification.visionPassed === "boolean"
+          ? verification.visionPassed
+          : typeof verification.previewOk === "boolean"
+            ? verification.previewOk
+            : null,
+      tests:
+        checks.length > 0 && typeof verification.testsOk !== "boolean"
+          ? checks.every((c) => c.passed === true)
+          : boolOr(verification.testsOk ?? verification.tests),
     };
   }
   return { build: boolOr(verification.build), preview: boolOr(verification.preview), tests: boolOr(verification.tests) };
@@ -231,6 +244,7 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
   const [retryingWorkspace, setRetryingWorkspace] = useState(false);
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
   const [liveStage, setLiveStage] = useState<string | null>(null);
+  const [liveRequirementText, setLiveRequirementText] = useState<string | null>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -350,6 +364,23 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
     return list.slice(0, 5);
   }, []);
 
+  async function refreshPreview() {
+    setPreviewKey((key) => key + 1);
+    try {
+      const response = await fetch(`/api/editor/projects/${projectId}/preview/refresh`, { method: "POST" });
+      const json = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setBanner({ tone: "error", text: friendlyEditError(json?.error?.message ?? "Could not refresh the preview link.") });
+        return;
+      }
+      const nextPreviewUrl = json?.data?.signedPreview?.url ?? json?.data?.previewUrl;
+      if (typeof nextPreviewUrl === "string" && nextPreviewUrl.length > 0) setPreviewUrl(nextPreviewUrl);
+      setPreviewKey((key) => key + 1);
+    } catch {
+      setBanner({ tone: "error", text: "Network error while refreshing the preview link." });
+    }
+  }
+
   async function cancelActiveEdit() {
     if (!activeEditKey) return;
     try {
@@ -383,6 +414,7 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
     setLastFailedPrompt(null);
     setActiveEditKey(editKey);
     setLiveStage("Queued");
+    setLiveRequirementText(null);
     const tempId = `temp-user-${Date.now()}`;
     const tempAssistantId = `temp-assistant-${Date.now()}`;
     setMessages((prev) => [
@@ -435,6 +467,21 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
         if (eventName === "status" && parsed && typeof parsed === "object") {
           const status = parsed as { label?: unknown; stages?: unknown; requirements?: unknown };
           if (typeof status.label === "string") setLiveStage(status.label);
+          if (Array.isArray(status.stages)) {
+            const stages = status.stages as Array<{ stage?: unknown; status?: unknown; detail?: unknown }>;
+            const active = [...stages].reverse().find((stage) => stage && stage.status === "running") ?? stages[stages.length - 1];
+            if (active && typeof active.stage === "string") {
+              const detail = typeof active.detail === "string" && active.detail ? ` - ${active.detail.slice(0, 120)}` : "";
+              setLiveStage(`${active.stage.charAt(0).toUpperCase()}${active.stage.slice(1)}${detail}`);
+            }
+          }
+          if (status.requirements && typeof status.requirements === "object") {
+            const req = status.requirements as { total?: unknown; passed?: unknown; failed?: unknown; notVerified?: unknown; pending?: unknown };
+            const total = Number(req.total ?? 0);
+            if (Number.isFinite(total) && total > 0) {
+              setLiveRequirementText(`Requirements: ${Number(req.passed ?? 0)}/${total} verified${Number(req.failed ?? 0) ? `, ${Number(req.failed)} failed` : ""}${Number(req.notVerified ?? 0) ? `, ${Number(req.notVerified)} not verified` : ""}`);
+            }
+          }
           setMessages((prev) => prev.map((message) => message.id === tempAssistantId ? { ...message, content: typeof status.label === "string" ? `Working: ${status.label}...` : message.content } : message));
         } else if (eventName === "result" && parsed && typeof parsed === "object") {
           results.push(parsed as EditStreamResult);
@@ -489,6 +536,7 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
       });
       if (changedPathsNow.length > 0) {
         setChangedPaths((prev) => Array.from(new Set([...prev, ...changedPathsNow])));
+        setSourceRefreshKey((key) => key + 1);
         setEntitlements((prev) =>
           prev.map((item) => (item.feature === "ai_edits" ? { ...item, used_value: item.used_value + (data.idempotent ? 0 : 1) } : item)),
         );
@@ -517,6 +565,7 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
     } finally {
       setSending(false);
       setLiveStage(null);
+      setLiveRequirementText(null);
       setActiveEditKey(null);
       textareaRef.current?.focus();
     }
@@ -895,6 +944,10 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
                     </span>
                     {liveStage ? liveStage : "Applying your edit, versioning files and verifying the preview…"}
                   </span>
+                  {liveRequirementText && <span className="faint" style={{ display: "block", marginTop: 6, fontSize: 11.5 }}>{liveRequirementText}</span>}
+                  <button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 8, height: 28 }} onClick={() => void cancelActiveEdit()} disabled={!activeEditKey}>
+                    <X size={12} /> Cancel run
+                  </button>
                 </div>
               </div>
             )}
@@ -973,7 +1026,7 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
                   <Smartphone size={15} />
                 </button>
               </div>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPreviewKey((key) => key + 1)}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => void refreshPreview()}>
                 <RotateCw size={13} /> <span className="studio-hide-sm">Refresh</span>
               </button>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => void openSignedPreview()} disabled={openingPreview}>

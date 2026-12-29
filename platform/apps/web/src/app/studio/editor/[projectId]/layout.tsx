@@ -1,6 +1,6 @@
 import { forbidden } from "next/navigation";
 import { requireStudioAuth, featureAllowedForAuth, studioProject } from "@/features/studio/guard";
-import { ensureStudioSession } from "@/features/studio/session-bootstrap";
+import { resolveStudioSession } from "@/features/studio/session-bootstrap";
 import { StudioToolbar } from "@/components/studio/StudioToolbar";
 import { StudioSideNav, type StudioNavLink } from "@/components/studio/StudioSideNav";
 import { env } from "@/lib/env";
@@ -13,7 +13,7 @@ export default async function StudioEditorLayout({ children, params }: { childre
   const auth = await requireStudioAuth(path);
   if (!(await featureAllowedForAuth(auth, "studio.editor.access"))) forbidden();
   const project = await studioProject(auth, projectId);
-  const session = await ensureStudioSession(auth, projectId);
+  const session = await resolveStudioSession(auth, projectId);
   const [visual, aiAgent, preview, versionHistory, fullstack, connectors, mcp, skills, deploy] = await Promise.all([
     featureAllowedForAuth(auth, "studio.editor.visual_mode"),
     featureAllowedForAuth(auth, "studio.editor.ai_agent"),

@@ -1,4 +1,4 @@
-import { aiEditPlanSchema, AppError, type AiEditPlan, type AiModelConfigRow } from "@getlayers/shared";
+﻿import { aiEditPlanSchema, AppError, type AiEditPlan, type AiModelConfigRow } from "@getlayers/shared";
 import { isSensitivePath, redactSecrets } from "@getlayers/context-security";
 import { buildCodebaseIndex } from "./codebase-index";
 import { planWithLocalEngine, type FileLike } from "./local-engine";
@@ -14,6 +14,7 @@ export interface RunModelInput {
   prompt: string;
   files: FileLike[];
   history?: ChatTurn[];
+  tools?: Array<{ name: string; description: string; schema: unknown }>;
 }
 
 export interface RunModelResult {
@@ -22,6 +23,8 @@ export interface RunModelResult {
   tokenOutput: number;
   costEstimate: number;
   provider: string;
+  text?: string;
+  toolCalls?: Array<{ name: string; arguments: unknown }>;
 }
 
 import { readEnv } from "@getlayers/shared/env";
@@ -167,7 +170,14 @@ async function callOpenAiCompatible(input: RunModelInput, baseUrl: string, apiKe
     max_tokens: Math.min(input.config.max_tokens_per_run, 16000),
     temperature: 0.2,
   };
-  if (!isOpenRouter) body.response_format = { type: "json_object" };
+  if (input.tools && input.tools.length > 0) {
+    body.tools = input.tools.map((tool) => ({
+      type: "function",
+      function: { name: tool.name, description: tool.description, parameters: tool.schema },
+    }));
+  } else if (!isOpenRouter) {
+    body.response_format = { type: "json_object" };
+  }
   const json = await fetchJson(
     baseUrl,
     {
@@ -181,11 +191,26 @@ async function callOpenAiCompatible(input: RunModelInput, baseUrl: string, apiKe
     },
     providerLabel,
   );
-  const text: string = json?.choices?.[0]?.message?.content ?? "";
-  if (!text) throw new AppError("PROVIDER_ERROR", `${providerLabel} returned an empty response.`, 502);
+  const message = json?.choices?.[0]?.message ?? {};
+  const text: string = typeof message.content === "string" ? message.content : "";
+  const rawToolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+  const toolCalls = rawToolCalls
+    .map((raw: unknown) => {
+      if (!raw || typeof raw !== "object") return null;
+      const record = raw as { function?: { name?: unknown; arguments?: unknown }; name?: unknown; arguments?: unknown };
+      const name = String(record.function?.name ?? record.name ?? "");
+      if (!name) return null;
+      let args: unknown = record.function?.arguments ?? record.arguments ?? {};
+      if (typeof args === "string") {
+        try { args = JSON.parse(args); } catch { args = {}; }
+      }
+      return { name, arguments: args };
+    })
+    .filter((entry: { name: string; arguments: unknown } | null): entry is { name: string; arguments: unknown } => entry !== null);
+  if (!text && toolCalls.length === 0) throw new AppError("PROVIDER_ERROR", `${providerLabel} returned an empty response.`, 502);
   const tokenInput = finiteToken(json?.usage?.prompt_tokens, estimateTokens(messages.map((m) => m.content).join("\n")));
   const tokenOutput = finiteToken(json?.usage?.completion_tokens, estimateTokens(text));
-  return { text, tokenInput, tokenOutput };
+  return { text, tokenInput, tokenOutput, ...(toolCalls.length > 0 ? { toolCalls } : {}) };
 }
 
 async function callAnthropic(input: RunModelInput, apiKey: string) {
@@ -207,6 +232,7 @@ async function callAnthropic(input: RunModelInput, apiKey: string) {
         temperature: 0.2,
         system,
         messages: [{ role: "user", content: userText }],
+        ...(input.tools && input.tools.length > 0 ? { tools: input.tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.schema })) } : {}),
       }),
     },
     "anthropic",
@@ -215,9 +241,14 @@ async function callAnthropic(input: RunModelInput, apiKey: string) {
     .filter((block: { type?: string }) => block.type === "text")
     .map((block: { text?: string }) => block.text ?? "")
     .join("");
-  if (!text) throw new AppError("PROVIDER_ERROR", "Anthropic returned an empty response.", 502);
+  const toolCalls = (json?.content ?? [])
+    .filter((block: { type?: string }) => block.type === "tool_use")
+    .map((block: { name?: string; input?: unknown }) => ({ name: String(block.name ?? ""), arguments: block.input ?? {} }))
+    .filter((call: { name: string }) => call.name.length > 0);
+  if (!text && toolCalls.length === 0) throw new AppError("PROVIDER_ERROR", "Anthropic returned an empty response.", 502);
   return {
     text,
+    ...(toolCalls.length > 0 ? { toolCalls } : {}),
     tokenInput: finiteToken(json?.usage?.input_tokens, estimateTokens(system + userText)),
     tokenOutput: finiteToken(json?.usage?.output_tokens, estimateTokens(text)),
   };
@@ -238,16 +269,22 @@ async function callGoogle(input: RunModelInput, apiKey: string) {
         generationConfig: {
           temperature: 0.2,
           maxOutputTokens: Math.min(input.config.max_tokens_per_run, 16000),
-          responseMimeType: "application/json",
+          ...(input.tools && input.tools.length > 0 ? {} : { responseMimeType: "application/json" }),
         },
+        ...(input.tools && input.tools.length > 0 ? { tools: [{ functionDeclarations: input.tools.map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.schema })) }] } : {}),
       }),
     },
     "google",
   );
-  const text = (json?.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? "").join("");
-  if (!text) throw new AppError("PROVIDER_ERROR", "Google returned an empty response.", 502);
+  const parts = json?.candidates?.[0]?.content?.parts ?? [];
+  const text = parts.map((p: { text?: string }) => p.text ?? "").join("");
+  const toolCalls = parts
+    .map((p: { functionCall?: { name?: unknown; args?: unknown } }) => p.functionCall ? { name: String(p.functionCall.name ?? ""), arguments: p.functionCall.args ?? {} } : null)
+    .filter((entry: { name: string; arguments: unknown } | null): entry is { name: string; arguments: unknown } => Boolean(entry && entry.name));
+  if (!text && toolCalls.length === 0) throw new AppError("PROVIDER_ERROR", "Google returned an empty response.", 502);
   return {
     text,
+    ...(toolCalls.length > 0 ? { toolCalls } : {}),
     tokenInput: finiteToken(json?.usageMetadata?.promptTokenCount, estimateTokens(system + userText)),
     tokenOutput: finiteToken(json?.usageMetadata?.candidatesTokenCount, estimateTokens(text)),
   };
@@ -283,7 +320,7 @@ export async function runModel(input: RunModelInput): Promise<RunModelResult> {
   if (!apiKey) {
     throw new AppError("PROVIDER_NOT_CONFIGURED", `${config.display_name} is enabled, but ${providerKeyName(config.provider)} is not configured on the server.`, 503);
   }
-  let raw: { text: string; tokenInput: number; tokenOutput: number };
+  let raw: { text: string; tokenInput: number; tokenOutput: number; toolCalls?: Array<{ name: string; arguments: unknown }> };
   switch (config.provider) {
     case "openai":
       raw = await callOpenAiCompatible(input, "https://api.openai.com/v1/chat/completions", apiKey, "openai");
@@ -300,7 +337,21 @@ export async function runModel(input: RunModelInput): Promise<RunModelResult> {
     default:
       throw new AppError("MODEL_NOT_AVAILABLE", "Unsupported model provider.", 400);
   }
-  const plan = parsePlan(raw.text);
+  const hasNativeTools = Boolean(input.tools && input.tools.length > 0);
+  let plan: AiEditPlan;
+  if (hasNativeTools) {
+    if (raw.text.trim()) {
+      try {
+        plan = parsePlan(raw.text);
+      } catch {
+        plan = { message: raw.text.trim().slice(0, 800) || "Planned edit.", operations: [] };
+      }
+    } else {
+      plan = { message: "Planned edit via tool calls.", operations: [] };
+    }
+  } else {
+    plan = parsePlan(raw.text);
+  }
   const tokenInput = finiteToken(raw.tokenInput, estimateTokens(raw.text));
   const tokenOutput = finiteToken(raw.tokenOutput, estimateTokens(raw.text));
   return {
@@ -309,8 +360,11 @@ export async function runModel(input: RunModelInput): Promise<RunModelResult> {
     tokenOutput,
     costEstimate: estimateCostSafe(config, tokenInput, tokenOutput),
     provider: config.provider,
+    text: raw.text,
+    ...(raw.toolCalls && raw.toolCalls.length > 0 ? { toolCalls: raw.toolCalls } : {}),
   };
 }
 
 export { planWithLocalEngine } from "./local-engine";
 export type { FileLike } from "./local-engine";
+

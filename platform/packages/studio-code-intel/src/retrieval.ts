@@ -94,19 +94,23 @@ export function grepProjectFiles(
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index] ?? "";
       const haystack = input.caseSensitive ? line : line.toLowerCase();
-      const found = haystack.indexOf(needle);
-      if (found < 0) continue;
-      total += 1;
-      fileHit = true;
-      if (matches.length < maxResults) {
-        matches.push({
-          path: file.path,
-          line: index + 1,
-          column: found + 1,
-          match: line.slice(found, found + needle.length),
-          preview: line.trim().slice(0, 240),
-        });
-        filesMatched.add(file.path);
+      let searchFrom = 0;
+      while (needle.length > 0) {
+        const found = haystack.indexOf(needle, searchFrom);
+        if (found < 0) break;
+        total += 1;
+        fileHit = true;
+        if (matches.length < maxResults) {
+          matches.push({
+            path: file.path,
+            line: index + 1,
+            column: found + 1,
+            match: line.slice(found, found + needle.length),
+            preview: line.trim().slice(0, 240),
+          });
+          filesMatched.add(file.path);
+        }
+        searchFrom = found + Math.max(1, needle.length);
       }
     }
     if (fileHit && matches.length >= maxResults) {

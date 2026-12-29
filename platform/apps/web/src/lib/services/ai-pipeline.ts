@@ -13,6 +13,7 @@ import {
   type ProjectRow,
 } from "@getlayers/shared";
 import { isSensitivePath, redactSecrets } from "@getlayers/context-security";
+import { requireEditorProject } from "@/features/editor-platform/access";
 import { enforceRateLimit } from "../rate-limit";
 import { logEvent } from "@/lib/logger";
 import { chargeAiEditCredits, ensurePlanCreditGrant } from "@/features/credits/credits";
@@ -159,6 +160,8 @@ export async function runLegacyAiEdit(input: {
       throw new AppError("STUDIO_VERIFICATION_FAILED", "The earlier attempt with this idempotency key did not succeed. Start a new edit request.", 422, { idempotentReplay: true, runId: existing.id });
     }
   }
+
+  await requireEditorProject(auth, project.id);
 
   const customSelection = parseCustomSelection(input.modelConfigId);
   let customResolved: ResolvedModelEndpoint | null = null;

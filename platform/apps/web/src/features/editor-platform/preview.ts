@@ -136,7 +136,7 @@ export async function refreshWorkspacePreview(input: { auth: AuthContext; projec
   syncedFiles: number;
 }> {
   const { project } = await requireEditorProject(input.auth, input.projectId);
-  const lock = await acquireWorkspaceLock({ auth: input.auth, projectId: project.id, lockKey: "preview", taskType: "preview_refresh", ttlSeconds: 60 });
+  const lock = await acquireWorkspaceLock({ auth: input.auth, projectId: project.id, lockKey: "workspace", taskType: "preview_refresh", ttlSeconds: 60, allowReuse: false });
   const started = Date.now();
   try {
     const before = await projectContentVersion(project.id);

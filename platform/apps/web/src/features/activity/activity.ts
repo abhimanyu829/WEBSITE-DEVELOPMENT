@@ -122,6 +122,26 @@ export async function notify(input: NotifyInput): Promise<{ id: string }> {
     read_at: null,
     metadata: input.metadata ?? null,
   });
+  if (input.userId) {
+    const prefs = await store.list<Record<string, unknown>>("notification_preferences", { org_id: input.orgId, user_id: input.userId, type: input.type, channel: "email" });
+    const emailEnabled = prefs.some((preference) => preference.enabled === true);
+    if (emailEnabled) {
+      void import("@getlayers/email-core")
+        .then(({ emitEmailEvent }) =>
+          emitEmailEvent("system.notification", {
+            orgId: input.orgId,
+            ...(input.userId ? { userId: input.userId } : {}),
+            idempotencyKey: `notification:${String(row.id)}`,
+            variables: {
+              notification_title: input.title,
+              notification_body: input.body ?? input.title,
+              ...(input.link && input.link.startsWith("http") ? { cta_url: input.link } : {}),
+            },
+          }),
+        )
+        .catch(() => undefined);
+    }
+  }
   void dispatchExternalChannels(input);
   return { id: String(row.id) };
 }

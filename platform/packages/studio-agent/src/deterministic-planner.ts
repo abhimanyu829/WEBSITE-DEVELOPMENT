@@ -99,7 +99,8 @@ export function parseColorIntent(promptRaw: string): ColorIntent | null {
   if (
     prompt.length > 220 ||
     /\b(build|create|generate|add|make)\s+(?:a\s+|this\s+|the\s+|new\s+)?(?:page|route|section|curriculum|overview|module)\b/.test(prompt) ||
-    /\b(hero section|curriculum|modules?|why this field|footer navigation|cta banner)\b/.test(prompt)
+    /\b(hero section|curriculum|modules?|why this field|footer navigation|cta banner)\b/.test(prompt) ||
+    /\b(footer|header|navbar|nav|button|cta|card|hero|sidebar|modal|badge|icon|icons)\b/.test(prompt)
   ) {
     return null;
   }

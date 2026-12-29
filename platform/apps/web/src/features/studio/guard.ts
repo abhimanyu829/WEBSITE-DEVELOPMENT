@@ -27,8 +27,12 @@ export async function assertStudioFeature(auth: AuthContext, featureKey: string)
 }
 
 export async function studioProject(auth: AuthContext, projectId: string): Promise<{ id: string; name: string; slug: string; description: string; status: string; deployedUrl: string | null }> {
-  const store = getStore();
-  const project = await store.getProjectForOrg(projectId, auth.orgId);
-  if (!project) forbidden();
-  return { id: project.id, name: project.name, slug: project.slug, description: project.description, status: project.status, deployedUrl: project.deployed_url };
+  const { requireEditorProject } = await import("@/features/editor-platform/access");
+  try {
+    const { project } = await requireEditorProject(auth, projectId);
+    return { id: project.id, name: project.name, slug: project.slug, description: project.description, status: project.status, deployedUrl: project.deployed_url };
+  } catch (error) {
+    if (isAppError(error) && (error.code === "NOT_FOUND" || error.code === "FORBIDDEN")) forbidden();
+    throw error;
+  }
 }

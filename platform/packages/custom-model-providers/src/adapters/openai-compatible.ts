@@ -461,7 +461,13 @@ export class OpenAICompatibleAdapter implements CustomProviderAdapter {
   }
 
   async chatCompletion(input: CustomProviderChatInput): Promise<CustomProviderChatResult> {
-    const messages = input.messages.map((message) => ({ role: message.role, content: message.content }));
+    const messages = input.messages.map((message) => ({
+      role: message.role,
+      content: message.content,
+      ...(message.tool_call_id ? { tool_call_id: message.tool_call_id } : {}),
+      ...(message.name ? { name: message.name } : {}),
+      ...(message.tool_calls && message.tool_calls.length > 0 ? { tool_calls: message.tool_calls } : {}),
+    }));
     const body: Record<string, unknown> = {
       model: input.model,
       messages,

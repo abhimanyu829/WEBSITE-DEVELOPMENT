@@ -35,6 +35,16 @@ export async function POST(request: Request, ctx: Ctx) {
     const store = getStore();
     const saved = await store.restoreFileVersion({ orgId: auth.orgId, projectId: id, versionId, userId: auth.userId });
     const files = (await store.getProjectFiles(id)).filter((f) => !isSensitivePath(f.path));
+    const safeFiles = files.map((file) => ({ path: file.path, content: file.content }));
+    try {
+      const { syncProjectSandbox, indexProjectCode } = await import("@/features/studio/workspace-service");
+      await syncProjectSandbox({ projectId: id, orgId: auth.orgId, files: safeFiles }).catch(() => undefined);
+      await indexProjectCode({ projectId: id, orgId: auth.orgId, files: safeFiles }).catch(() => undefined);
+      const { refreshProjectKnowledge } = await import("@/features/editor-platform/knowledge");
+      await refreshProjectKnowledge({ auth, projectId: id }).catch(() => undefined);
+    } catch {
+      // Canonical file restore already succeeded; downstream sync is best effort.
+    }
     return jsonOk({
       restored: { path: saved.path, version: saved.version, updated_at: saved.updated_at },
       files: files.map((f) => ({ path: f.path, version: f.version, updated_at: f.updated_at, bytes: f.content.length })),

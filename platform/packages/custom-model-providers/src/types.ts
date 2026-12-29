@@ -90,8 +90,14 @@ export interface CustomProviderAdminEventRow {
 }
 
 export interface CustomProviderChatMessage {
-  role: "system" | "user" | "assistant";
+  role: "system" | "user" | "assistant" | "tool";
   content: string;
+  /** Native tool calling: id of the assistant tool_call this tool message answers. */
+  tool_call_id?: string;
+  /** Native tool calling: tool/function name for tool messages. */
+  name?: string;
+  /** Native tool calling: assistant message tool_calls echoed back to the provider. */
+  tool_calls?: Array<{ id?: string; type?: "function"; function: { name: string; arguments: string } }>;
 }
 
 export interface CustomProviderToolDefinition {

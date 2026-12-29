@@ -292,6 +292,17 @@ export async function rollbackCheckpoint(auth: AuthContext, projectId: string, c
     });
     changed = applied.changed.filter((change) => !isSensitivePath(change.path)).map((change) => ({ path: change.path, op: change.op, summary: change.summary }));
   }
+  // Keep sandbox, code index, knowledge and preview state consistent with the rolled-back files.
+  try {
+    const filesAfter = (await store.getProjectFiles(loaded.projectId)).filter((file) => !isSensitivePath(file.path)).map((file) => ({ path: file.path, content: file.content }));
+    const { syncProjectSandbox, indexProjectCode } = await import("@/features/studio/workspace-service");
+    await syncProjectSandbox({ projectId: loaded.projectId, orgId: auth.orgId, files: filesAfter }).catch(() => undefined);
+    await indexProjectCode({ projectId: loaded.projectId, orgId: auth.orgId, files: filesAfter }).catch(() => undefined);
+    const { refreshProjectKnowledge } = await import("./knowledge");
+    await refreshProjectKnowledge({ auth, projectId: loaded.projectId }).catch(() => undefined);
+  } catch {
+    // Best-effort downstream sync; canonical rollback above succeeded.
+  }
   const checkpoint = await createCheckpoint({
     auth,
     projectId: loaded.projectId,
