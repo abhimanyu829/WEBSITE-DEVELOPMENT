@@ -1,19 +1,22 @@
 from functools import lru_cache
 from pathlib import Path
-from pydantic import Field
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_DEV_JWT_SECRET = "dev-studio-engine-jwt-secret-change-me"
+MIN_PROD_JWT_SECRET_LEN = 32
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="STUDIO_ENGINE_", extra="ignore")
 
     environment: str = "development"
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"
     port: int = 8100
     database_url: str = "sqlite+aiosqlite:///./.data/studio-engine.db"
     auto_create_tables: bool = True
     storage_dir: str = "./.data/studio-engine-storage"
-    jwt_secret: str = "dev-studio-engine-jwt-secret-change-me"
+    jwt_secret: str = DEFAULT_DEV_JWT_SECRET
     jwt_ttl_seconds: int = 300
     allow_insecure_local: bool = False
 
@@ -60,6 +63,16 @@ class Settings(BaseSettings):
     allow_playwright: bool = False
     log_level: str = "INFO"
     cors_origins: str = "http://localhost:3000"
+
+    @model_validator(mode="after")
+    def _enforce_prod_secrets(self) -> "Settings":
+        if self.environment.strip().lower() == "production":
+            secret = self.jwt_secret.strip()
+            if not secret or secret == DEFAULT_DEV_JWT_SECRET or len(secret) < MIN_PROD_JWT_SECRET_LEN:
+                raise ValueError(
+                    "STUDIO_ENGINE_JWT_SECRET must be a non-default secret of at least 32 characters in production."
+                )
+        return self
 
     @property
     def storage_path(self) -> Path:
