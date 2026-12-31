@@ -76,7 +76,7 @@ export default async function DashboardPage() {
           </Link>
           {auth.isPlatformAdmin && (
             <PlatformAdminOnly>
-              <Link href="/admin" className="btn btn-ghost">
+              <Link href="/admin/verify-totp" className="btn btn-ghost">
                 <ShieldCheck size={16} /> Admin panel
               </Link>
             </PlatformAdminOnly>

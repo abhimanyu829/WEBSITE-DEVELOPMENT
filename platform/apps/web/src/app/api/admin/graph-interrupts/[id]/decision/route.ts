@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -16,6 +17,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   try {
     const { id } = await context.params;
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const input = await readJson(request, schema);
     const result = await decideAndResumeStudioInterrupt(auth, {
       interruptId: id,

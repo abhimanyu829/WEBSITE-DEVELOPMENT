@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { getStore } from "@getlayers/db";
 import { modelConfigCreateSchema } from "@getlayers/shared";
 import { requirePlatformAdmin } from "@/lib/auth";
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const input = await readJson(request, modelConfigCreateSchema);
     const store = getStore();
     const model = await store.createModelConfig({

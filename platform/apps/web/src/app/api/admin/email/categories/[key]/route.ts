@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { getStore } from "@getlayers/db";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -30,6 +31,7 @@ const schema = z.object({
 export async function GET(_request: Request, ctx: Ctx) {
   try {
     assertEmailAdminPermission(await requirePlatformAdmin(), "email.analytics.view");
+    await requireAdminTotpSession();
     const { key } = await ctx.params;
     const category = await getStore().getOne<Record<string, unknown>>("email_categories", { category_key: key });
     if (!category) return jsonOk({ error: { code: "NOT_FOUND", message: "Email category not found." } }, 404);
@@ -42,6 +44,7 @@ export async function GET(_request: Request, ctx: Ctx) {
 export async function PUT(request: Request, ctx: Ctx) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     assertEmailAdminPermission(auth, "email.category.manage");
     const { key } = await ctx.params;
     const input = await readJson(request, schema);

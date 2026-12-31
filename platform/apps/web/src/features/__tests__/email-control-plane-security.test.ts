@@ -28,6 +28,10 @@ vi.mock("@/lib/auth", async () => {
       if (!authState.auth) throw new AppError("UNAUTHENTICATED", "Sign in to continue.", 401);
       return authState.auth;
     },
+    requireAdminTotpSession: async () => {
+      if (!authState.auth || !authState.auth.isPlatformAdmin) throw new AppError("NOT_FOUND", "Not found.", 404);
+      return { id: "test-totp-session", enrollmentId: "test-enrollment", email: authState.auth.email };
+    },
     requirePlatformAdminPage: async () => {
       if (!authState.auth || !authState.auth.isPlatformAdmin) throw new AppError("NOT_FOUND", "Not found.", 404);
       return authState.auth;

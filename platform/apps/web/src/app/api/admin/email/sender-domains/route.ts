@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
 import { assertEmailAdminPermission } from "@/features/email/admin-auth";
@@ -11,6 +12,7 @@ const schema = z.object({ domain: z.string().trim().min(3).max(253), providerKey
 export async function GET() {
   try {
     assertEmailAdminPermission(await requirePlatformAdmin(), "email.analytics.view");
+    await requireAdminTotpSession();
     return jsonOk({ domains: await listSenderDomainsAdmin() });
   } catch (error) {
     return handleApiError(error);
@@ -20,6 +22,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     assertEmailAdminPermission(auth, "email.provider.manage");
     const input = await readJson(request, schema);
     return jsonOk(await createSenderDomainAdmin({ auth, domain: input.domain, providerKey: input.providerKey }), 201);

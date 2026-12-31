@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { getStore } from "@getlayers/db";
 import { requirePlatformAdmin } from "@/lib/auth";
@@ -29,6 +30,7 @@ const schema = z.object({
 export async function GET() {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("agent.terminal_policy.manage");
     await ensureAgentSeed();
     const profiles = await getStore().list<Record<string, unknown>>("terminal_execution_profiles", {}, { orderBy: "priority", ascending: true, limit: 100 });
@@ -42,6 +44,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const input = await readJson(request, schema);
     const { reason, ...profile } = input;
     const created = await createTerminalProfile({ auth, profile, reason });

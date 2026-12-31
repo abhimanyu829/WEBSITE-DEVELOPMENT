@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk } from "@/lib/http";
 import { exportInvoicesCsv } from "@/features/billing/invoices";
@@ -8,6 +9,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     assertBillingPermission(auth, "invoices.export");
     const url = new URL(request.url);
     const result = await exportInvoicesCsv({

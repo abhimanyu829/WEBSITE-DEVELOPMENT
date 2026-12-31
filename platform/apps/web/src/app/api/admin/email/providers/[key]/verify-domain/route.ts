@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { getStore } from "@getlayers/db";
 import { handleApiError, jsonOk } from "@/lib/http";
 import { assertEmailAdminPermission } from "@/features/email/admin-auth";
@@ -10,6 +11,7 @@ type Ctx = { params: Promise<{ key: string }> };
 export async function POST(_request: Request, ctx: Ctx) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     assertEmailAdminPermission(auth, "email.provider.manage");
     const { key } = await ctx.params;
     const store = getStore();

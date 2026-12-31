@@ -1,11 +1,12 @@
 import { auth, currentUser } from "@clerk/nextjs/server";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { updateRequestContext } from "@getlayers/observability";
 import { getStore, DEMO_ORG_ID, DEMO_USER_ID, isDemoModeAllowed } from "@getlayers/db";
 import { env, isClerkEnvConfigured } from "@/lib/env";
 import { AppError, isAppError, type AuthContext } from "@getlayers/shared";
 import { NotFoundError, isPlatformAdminEmail, requirePlatformAdmin as requireAllowlistedPlatformAdmin } from "@getlayers/admin-access";
+import { ADMIN_TOTP_COOKIE_NAME, isAdminTotpExemptPath, validateSession, type AdminTotpSession } from "@getlayers/admin-totp";
 import { resolveSecurityPermissions } from "@/lib/security-permissions";
 
 export function isClerkConfigured(): boolean {
@@ -196,6 +197,43 @@ export async function requirePlatformAdminPage(): Promise<AuthContext> {
   } catch (error) {
     if (isAppError(error) && error.code === "NOT_FOUND") notFound();
     throw error;
+  }
+}
+
+export { isAdminTotpExemptPath };
+
+/** Returns the validated admin TOTP session from the HttpOnly cookie, or null. Never throws. */
+export async function getAdminTotpSession(): Promise<AdminTotpSession | null> {
+  try {
+    const cookieStore = await cookies();
+    const token = cookieStore.get(ADMIN_TOTP_COOKIE_NAME)?.value;
+    if (!token) return null;
+    return await validateSession(token);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Defense-in-depth TOTP guard for admin layouts and API handlers. Missing,
+ * expired or revoked sessions throw a 404 (never 401/403), preserving Phase
+ * 44's "do not reveal the admin surface" invariant.
+ */
+export async function requireAdminTotpSession(): Promise<AdminTotpSession> {
+  const session = await getAdminTotpSession();
+  if (!session) throw new AppError("NOT_FOUND", "Not found.", 404);
+  return session;
+}
+
+/** True when the current request path is one of the pre-TOTP admin pages. */
+export async function isCurrentRequestTotpExempt(): Promise<boolean> {
+  try {
+    const requestHeaders = await headers();
+    const rawPath = requestHeaders.get("x-request-path") ?? "";
+    const pathname = rawPath.split("?")[0] ?? rawPath;
+    return pathname ? isAdminTotpExemptPath(pathname) : false;
+  } catch {
+    return false;
   }
 }
 

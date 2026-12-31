@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { requirePlatformAdmin, hasVerifiedServerMfa } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -16,6 +17,7 @@ const schema = z.discriminatedUnion("action", [
 export async function GET() {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("security.audit.read");
     const requests = await getStore().list<Record<string, unknown>>("security_break_glass_requests", {}, { orderBy: "created_at", ascending: false, limit: 100 });
     return jsonOk({ requests });
@@ -27,6 +29,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const input = await readJson(request, schema);
     if (input.action === "request") {
       if (!ALL_SECURITY_PERMISSIONS.includes(input.permission as SecurityPermission)) return jsonOk({ error: "Unknown security permission." }, 400);

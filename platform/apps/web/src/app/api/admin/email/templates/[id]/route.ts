@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
 import { assertEmailAdminPermission } from "@/features/email/admin-auth";
@@ -20,6 +21,7 @@ const patchSchema = z.object({
 export async function GET(_request: Request, ctx: Ctx) {
   try {
     assertEmailAdminPermission(await requirePlatformAdmin(), "email.analytics.view");
+    await requireAdminTotpSession();
     const { id } = await ctx.params;
     return jsonOk(await getEmailTemplateAdmin(id));
   } catch (error) {
@@ -30,6 +32,7 @@ export async function GET(_request: Request, ctx: Ctx) {
 export async function PUT(request: Request, ctx: Ctx) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     assertEmailAdminPermission(auth, "email.template.edit");
     const { id } = await ctx.params;
     const patch = await readJson(request, patchSchema);

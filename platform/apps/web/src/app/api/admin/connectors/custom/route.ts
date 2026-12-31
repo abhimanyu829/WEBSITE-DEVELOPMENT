@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -28,6 +29,7 @@ const schema = z.object({
 export async function GET() {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const ops = await getAdminConnectorOps(auth);
     return jsonOk({ customConnectors: ops.customConnectors, customMcpServers: ops.customMcpServers });
   } catch (error) {
@@ -38,6 +40,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const input = await readJson(request, schema);
     const connector = await adminCreateCustomConnector(auth, input as Parameters<typeof adminCreateCustomConnector>[1]);
     return jsonOk({ connector, customConnector: connector }, 201);

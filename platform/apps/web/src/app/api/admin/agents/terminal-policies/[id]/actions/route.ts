@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { getStore } from "@getlayers/db";
 import { requirePlatformAdmin } from "@/lib/auth";
@@ -17,6 +18,7 @@ type Ctx = { params: Promise<{ id: string }> };
 export async function GET(request: Request, ctx: Ctx) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     void auth;
     const { id } = await ctx.params;
     const store = getStore();
@@ -32,6 +34,7 @@ export async function GET(request: Request, ctx: Ctx) {
 export async function POST(request: Request, ctx: Ctx) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const { id } = await ctx.params;
     const input = await readJson(request, schema);
     if (input.action === "duplicate") return jsonOk({ profile: await duplicateTerminalProfile({ auth, id, newKey: input.newKey, reason: input.reason }) }, 201);

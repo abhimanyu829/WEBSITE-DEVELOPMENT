@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { getStore } from "@getlayers/db";
 import { handleApiError, jsonOk } from "@/lib/http";
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("security.session.inspect");
     const store = getStore();
     const incidents = await store.list<Record<string, unknown>>("security_incidents", {}, { orderBy: "created_at", ascending: false, limit: 200 });

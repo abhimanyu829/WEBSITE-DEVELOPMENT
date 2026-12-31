@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { AppError } from "@getlayers/shared";
 import { requirePlatformAdmin } from "@/lib/auth";
@@ -72,6 +73,7 @@ const schema = z.discriminatedUnion("action", [
 export async function GET() {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const result = await listAdminSkillsRegistry(auth);
     return jsonOk(result);
   } catch (error) {
@@ -82,6 +84,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const input = await readJson(request, schema);
     if (input.action === "create") {
       const version = await createAdminSkillDraft(auth, input as Parameters<typeof createAdminSkillDraft>[1]);

@@ -31,6 +31,7 @@ vi.mock("@/lib/auth", () => ({
   },
   requireAuthContext: async () => mockState.auth,
   getAuthContext: async () => mockState.auth,
+  requireAdminTotpSession: async () => ({ id: "test-totp-session", enrollmentId: "test-enrollment", email: mockState.auth.email }),
 }));
 
 import { getStore } from "@getlayers/db";

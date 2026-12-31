@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { AppError } from "@getlayers/shared";
 import { requireElevatedAdmin, requirePlatformAdmin } from "@/lib/auth";
@@ -18,6 +19,7 @@ const updateSchema = z
 export async function GET() {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     return jsonOk(await listAdminPlanPolicies(auth));
   } catch (error) {
     return handleApiError(error);
@@ -26,6 +28,7 @@ export async function GET() {
 
 async function handleUpdate(request: Request) {
   await requirePlatformAdmin();
+    await requireAdminTotpSession();
   const auth = await requireElevatedAdmin();
   const input = await readJson(request, updateSchema);
   const planKey = input.planKey ?? input.plan;
@@ -43,6 +46,7 @@ async function handleUpdate(request: Request) {
 export async function PATCH(request: Request) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     return await handleUpdate(request);
   } catch (error) {
     return handleApiError(error);

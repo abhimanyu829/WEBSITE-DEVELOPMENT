@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
 import { assertEmailAdminPermission } from "@/features/email/admin-auth";
@@ -21,6 +22,7 @@ const schema = z.object({
 export async function GET() {
   try {
     assertEmailAdminPermission(await requirePlatformAdmin(), "email.analytics.view");
+    await requireAdminTotpSession();
     return jsonOk({ rules: await listAutomationRulesAdmin() });
   } catch (error) {
     return handleApiError(error);
@@ -30,6 +32,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     assertEmailAdminPermission(auth, "email.automation.manage");
     const input = await readJson(request, schema);
     const result = await createAutomationRuleAdmin({ auth, ruleKey: input.ruleKey, displayName: input.displayName, ...(input.description !== undefined ? { description: input.description } : {}), triggerEventKey: input.triggerEventKey, conditions: input.conditions ?? {}, actions: input.actions as unknown as AutomationAction[], ...(input.isEnabled !== undefined ? { isEnabled: input.isEnabled } : {}), ...(input.testMode !== undefined ? { testMode: input.testMode } : {}) });

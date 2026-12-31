@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -18,6 +19,7 @@ type Ctx = { params: Promise<{ incidentId: string }> };
 export async function GET(request: Request, ctx: Ctx) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("security.audit.read");
     const { incidentId } = await ctx.params;
     const url = new URL(request.url);
@@ -32,6 +34,7 @@ export async function GET(request: Request, ctx: Ctx) {
 export async function PATCH(request: Request, ctx: Ctx) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const { incidentId } = await ctx.params;
     const input = await readJson(request, schema);
     const incident = await updateSecurityIncident({

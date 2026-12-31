@@ -74,6 +74,7 @@ const sources = [
   ...walk(join(root, "packages/cloudflare-tunnels/src")),
   ...walk(join(root, "packages/custom-model-providers/src")),
   ...walk(join(root, "packages/admin-access/src")),
+  ...walk(join(root, "packages/admin-totp/src")),
   ...walk(join(root, "packages/studio-workspace/src")),
   ...walk(join(root, "packages/studio-code-intel/src")),
   ...walk(join(root, "packages/studio-vision/src")),

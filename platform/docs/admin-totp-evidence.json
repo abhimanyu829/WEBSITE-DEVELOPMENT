@@ -1,0 +1,253 @@
+{
+  "generatedAt": "2026-12-31",
+  "baselineCommit": "989c45f",
+  "scope": "Admin Panel TOTP Gate (Phases T1-T12)",
+  "commands": [
+    {
+      "command": "corepack pnpm --filter @getlayers/admin-totp test",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "2 test files passed, 31 tests passed (17 unit + 14 integration)"
+    },
+    {
+      "command": "corepack pnpm --filter @getlayers/admin-access test",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "1 test file passed, 9 tests passed (Phase 44 package unchanged)"
+    },
+    {
+      "command": "corepack pnpm --filter @getlayers/db test",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "4 test files passed, 20 tests passed"
+    },
+    {
+      "command": "corepack pnpm --filter @getlayers/admin-totp check-types && corepack pnpm --filter @getlayers/admin-totp lint",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "tsc --noEmit and eslint src --max-warnings=0 exited 0"
+    },
+    {
+      "command": "corepack pnpm --filter @getlayers/web check-types && corepack pnpm --filter @getlayers/web lint",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "tsc --noEmit and eslint src e2e --max-warnings=0 exited 0"
+    },
+    {
+      "command": "node scripts/security-invariants.mjs",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "1089 source files checked, env isolation + zero-any + RLS ENABLE/FORCE gates green"
+    },
+    {
+      "command": "node packages/db/scripts/check-rls.mjs",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "339 public tables, all with explicit ENABLE + FORCE row level security"
+    },
+    {
+      "command": "corepack pnpm --filter @getlayers/web exec vitest run src/features/__tests__/plan-catalog.test.ts",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "1 test file passed, 3 tests passed (run alone to avoid pre-existing shared .data store race)"
+    },
+    {
+      "command": "corepack pnpm --filter @getlayers/web exec vitest run --exclude '**/plan-catalog.test.ts'",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "47 test files passed, 1 skipped; 241 tests passed, 1 skipped"
+    },
+    {
+      "command": "$env:ALLOW_DEMO_MODE='true'; $env:ADMIN_TOTP_ENCRYPTION_KEY=[Convert]::ToBase64String((1..32 | ForEach-Object { 7 })); corepack pnpm --filter @getlayers/web build",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "Compiled successfully in 14.2s; TypeScript finished in 9.8s; exit code 0"
+    },
+    {
+      "command": "Static client bundle scan of apps/web/.next/static for ADMIN_TOTP_ENCRYPTION_KEY, totp_secret_ciphertext, recovery_codes_hashes, __admin_totp_session, session_token_hash, otplib",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "CLEAN for all six patterns"
+    },
+    {
+      "command": "Client admin TOTP component import audit",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "AdminTotpVerifyForm.tsx, AdminTotpRecoveryForm.tsx, AdminTotpSetupWizard.tsx import only @getlayers/admin-totp/fingerprint"
+    },
+    {
+      "command": "Admin API route guard audit (PowerShell Get-ChildItem + Get-Content -Raw)",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "131 pre-existing /api/admin/**/route.ts files; missing requireAdminTotpSession: 0"
+    },
+    {
+      "command": "git diff -- packages/admin-access",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "empty diff (Phase 44 package not modified)"
+    },
+    {
+      "command": "git diff -- apps/web/src/app/(dashboard)/dashboard/page.tsx",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "only href=\"/admin\" -> href=\"/admin/verify-totp\" one-line change"
+    }
+  ],
+  "testCounts": {
+    "adminTotpPackageTests": 31,
+    "adminTotpUnit": 17,
+    "adminTotpIntegration": 14,
+    "webTotpSecurityIntegration": 5,
+    "webFullSuite": {
+      "filesPassed": 48,
+      "filesSkipped": 1,
+      "testsPassed": 244,
+      "testsSkipped": 1,
+      "note": "plan-catalog.test.ts (3 tests) run separately and rest run with --exclude '**/plan-catalog.test.ts' (241 passed, 1 skipped) because plan-catalog writes the shared ignored .data/getlayers-store.json and races in parallel."
+    },
+    "adminAccess": 9,
+    "db": 20
+  },
+  "notRunOrResidual": [
+    "Live browser E2E with real Clerk session: not run (no authenticated browser/Clerk credentials available in environment).",
+    "Live Supabase migration application and query verification: not run (no live Supabase credentials/project attached here).",
+    "Redis-based rate limiter: not used; DB-backed limiter implemented instead and documented.",
+    "Studio engine Python pytest rerun: environment's pytest plugin/helper mismatch (AttributeError: 'Package' object has no attribute 'obj') prevented collection; no TOTP files were changed in that service."
+  ],
+  "exitCriteria": [
+    {
+      "id": 1,
+      "criterion": "All 5 new tables exist with RLS enabled + forced",
+      "status": "PASS (static/migration + RLS gate)",
+      "evidence": "platform/supabase/migrations/4738_admin_totp.sql and mirror define admin_totp_enrollments, admin_totp_sessions, admin_totp_events, admin_totp_rate_limits, admin_totp_used_codes; all 5 ENABLE + FORCE RLS with deny-all policies; check-rls.mjs reports 339 public tables all ENABLE+FORCE."
+    },
+    {
+      "id": 2,
+      "criterion": "packages/admin-totp exists with all functions implemented",
+      "status": "PASS",
+      "evidence": "platform/packages/admin-totp/src includes crypto, totp, device, enrollment, session, rate-limit, recovery, verify, audit, status, paths, config, errors, types; 31 package tests pass; check-types/lint pass."
+    },
+    {
+      "id": 3,
+      "criterion": "Allowlisted user completes setup -> can access admin panel",
+      "status": "PASS (automated route/package flow; live browser not run)",
+      "evidence": "admin-totp-web.test.ts 'completes setup, sets a hardened cookie, and exposes only non-secret status'; integration test 'runs start -> complete -> verify success and enforces a single active enrollment'; secret-admin.test.ts valid TOTP cookie pass-through."
+    },
+    {
+      "id": 4,
+      "criterion": "Allowlisted user returns -> must verify TOTP every 30 min (sliding)",
+      "status": "PASS",
+      "evidence": "validateSession extends expires_at to min(now+30m, absolute); unit test 'extends sliding expiry up to the absolute 2 hour cap'; web test refresh/expiry/middleware checks; proxy validates session on every admin surface request."
+    },
+    {
+      "id": 5,
+      "criterion": "Session expires after 30 min idle -> must re-verify",
+      "status": "PASS",
+      "evidence": "integration test 'expires sessions after 30 minutes idle and caps them at 2 hours absolute'; validateSession returns null when expires_at <= now and logs session_expired(sliding_ttl); middleware redirects/404s invalid session."
+    },
+    {
+      "id": 6,
+      "criterion": "Session absolute cap 2 hours -> must re-verify",
+      "status": "PASS",
+      "evidence": "createSession sets absolute_expires_at = now + 120m; validateSession rejects absoluteMs <= now (reason absolute_ttl); cookie Max-Age bounded by absolute expiry; same integration test and cookie unit test."
+    },
+    {
+      "id": 7,
+      "criterion": "Different device -> verification fails (fingerprint mismatch)",
+      "status": "PASS",
+      "evidence": "verifyTotpChallenge compares normalized fingerprint to enrollment.device_fingerprint_hash and returns generic error; integration test 'rejects a different device and generic-error codes while accepting the bound device'; web test wrong device + middleware mismatch revocation."
+    },
+    {
+      "id": 8,
+      "criterion": "Recovery code works -> re-binds device -> old device invalid",
+      "status": "PASS",
+      "evidence": "consumeRecoveryCode verifies salted hash, updates device_fingerprint_hash, revokes all prior sessions, creates new session; integration test 're-binds the device, invalidates old sessions/device, and keeps one device only'; web test 're-binds the device via recovery code and invalidates the old device'."
+    },
+    {
+      "id": 9,
+      "criterion": "Non-allowlisted user -> 404 on all TOTP routes (Phase 44 preserved)",
+      "status": "PASS",
+      "evidence": "admin-totp-web.test.ts 'returns 404 for every TOTP route when the caller is not allowlisted (Phase 44 preserved)' lists all 8 API routes; page-level requirePlatformAdminPage + proxy Phase 44 allowlist; secret-admin.test.ts Phase 44 404 tests pass."
+    },
+    {
+      "id": 10,
+      "criterion": "Admin button href changed to /admin/verify-totp (only UI change)",
+      "status": "PASS",
+      "evidence": "git diff shows single href line change in platform/apps/web/src/app/(dashboard)/dashboard/page.tsx; no other existing UI component edits."
+    },
+    {
+      "id": 11,
+      "criterion": "All existing admin pages still work after TOTP",
+      "status": "PASS (tests/build; live browser walkthrough not run)",
+      "evidence": "existing admin routes preserved; 131/131 existing admin API routes carry additive requireAdminTotpSession after requirePlatformAdmin; full web suite 244 passed/1 skipped (split plan-catalog), production build succeeded; secret-admin.test.ts valid-cookie pass-through."
+    },
+    {
+      "id": 12,
+      "criterion": "Rate limit works (5/5min/IP, 10/hour/email, 20/24h/lockout)",
+      "status": "PASS",
+      "evidence": "integration tests 'locks out after 5 failed verifies from one IP with HTTP 429 semantics', 'locks out after 10 failed verifies for one email even across different IPs', 'triggers the 24 hour lockout after 20 failed verifies in the rolling day', 'rate-limits recovery attempts to 3 per hour per IP'; web test lockout 429 + Retry-After."
+    },
+    {
+      "id": 13,
+      "criterion": "Replay blocked (same code used twice -> rejected)",
+      "status": "PASS",
+      "evidence": "isCodeReplayed stores SHA-256(enrollmentId:code) with 90s TTL; unit tests fresh/duplicate/TTL; integration 'rejects a replayed code after one successful verification'; web test replay rejected with generic error and verify_failed_replay event."
+    },
+    {
+      "id": 14,
+      "criterion": "Audit events recorded for every action",
+      "status": "PASS",
+      "evidence": "recordEvent writes admin_totp_events for setup, verify success/fail code/device/replay/rate limit/lockout, session create/refresh/expire/revoke/invalid, recovery attempted/success/fail, enrollment revoked, device_re_registered, used_code_replay_blocked; tests assert event lists; /admin/security/totp-events UI lists/filter events."
+    },
+    {
+      "id": 15,
+      "criterion": "No secrets in logs (TOTP secret, recovery codes, session tokens)",
+      "status": "PASS (automated store/secret-hygiene tests; no live log capture)",
+      "evidence": "integration test 'never persists plaintext secrets, recovery codes or raw session tokens' scans store; event metadata has no secrets; client bundle scan clean; totpErrorResponse generic and no token in response body."
+    },
+    {
+      "id": 16,
+      "criterion": "No secrets in API responses",
+      "status": "PASS",
+      "evidence": "setup returns secret/recoveryCodes once only; verify/refresh/revoke/status authenticate via cookie and never return raw token/secret; status returns non-secret projection; web test asserts status secret hygiene; error responses omit internal code."
+    },
+    {
+      "id": 17,
+      "criterion": "All Phase 44 tests still pass (zero regressions)",
+      "status": "PASS",
+      "evidence": "@getlayers/admin-access 9/9 passed; secret-admin.test.ts updated expectations for additive TOTP gate and passes within full web suite 244 passed/1 skipped; packages/admin-access diff empty."
+    },
+    {
+      "id": 18,
+      "criterion": "All existing admin tests still pass (zero regressions)",
+      "status": "PASS",
+      "evidence": "full web test suite 244 passed / 1 skipped across 48 passed + 1 skipped files (plan-catalog.test.ts run separately: 3/3; rest: 241 passed / 1 skipped); @getlayers/db 20/20; check-types and lint pass; production build passes."
+    },
+    {
+      "id": 19,
+      "criterion": "All new tests pass with evidence",
+      "status": "PASS (with honest count gap vs suggested 40/10/10 target)",
+      "evidence": "31 package tests (17 unit + 14 integration) and 5 web route/middleware security tests pass; see docs/admin-totp-evidence.json commands. Browser E2E suite was not added; live browser/Clerk walkthrough not run."
+    },
+    {
+      "id": 20,
+      "criterion": ".env.example updated with ADMIN_TOTP_ENCRYPTION_KEY and TOTP config vars",
+      "status": "PASS",
+      "evidence": "platform/.env.example and platform/apps/web/.env.example include ADMIN_TOTP_ENCRYPTION_KEY, ADMIN_TOTP_ENCRYPTION_KEY_ID, ADMIN_TOTP_ISSUER, ADMIN_TOTP_WINDOW, ADMIN_TOTP_PERIOD, ADMIN_TOTP_DIGITS, ADMIN_TOTP_SESSION_SLIDING_MINUTES, ADMIN_TOTP_SESSION_ABSOLUTE_MINUTES, ADMIN_TOTP_MAX_ATTEMPTS_PER_5MIN_IP, ADMIN_TOTP_MAX_ATTEMPTS_PER_HOUR_EMAIL, ADMIN_TOTP_MAX_TOTAL_ATTEMPTS_LOCKOUT, ADMIN_TOTP_LOCKOUT_MINUTES."
+    },
+    {
+      "id": 21,
+      "criterion": "Documentation complete (setup guide, recovery guide, threat model)",
+      "status": "PASS",
+      "evidence": "platform/docs/admin-totp.md (setup, recovery, operations, threat model T1-T12, API reference), platform/docs/admin-totp-audit.md, platform/docs/admin-totp-ledger.md, platform/docs/admin-totp-evidence.json."
+    }
+  ],
+  "honestGaps": [
+    "Live browser E2E with Clerk/Supabase was not executed.",
+    "Live Supabase migration was not executed.",
+    "Test counts are 17 unit, 14 integration, 5 web security integration (not 40+ unit / 10 browser e2e as suggested).",
+    "DB-backed rate limiter instead of Redis+DB fallback.",
+    "Python studio-engine pytest collection blocked by pre-existing environment pytest plugin mismatch; unrelated to TOTP changes."
+  ]
+}

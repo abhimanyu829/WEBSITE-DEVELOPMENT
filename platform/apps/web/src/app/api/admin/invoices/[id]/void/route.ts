@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { invoiceVoidSchema } from "@getlayers/shared";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     assertBillingPermission(auth, "invoices.void");
     const { id } = await ctx.params;
     const input = await readJson(request, invoiceVoidSchema);

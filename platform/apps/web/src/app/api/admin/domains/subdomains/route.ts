@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { requireElevatedAdmin, requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -17,6 +18,7 @@ const overrideSchema = z.object({
 export async function GET(request: Request) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const url = new URL(request.url);
     return jsonOk(await listAdminSubdomains({ search: url.searchParams.get("search") }));
   } catch (error) {
@@ -27,6 +29,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("deployment.target.manage");
     const elevated = await requireElevatedAdmin();
     const input = await readJson(request, overrideSchema);

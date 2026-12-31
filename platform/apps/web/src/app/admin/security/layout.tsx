@@ -1,5 +1,7 @@
 import Link from "next/link";
-import { requirePlatformAdminPage } from "@/lib/auth";
+import { notFound } from "next/navigation";
+import { isAppError } from "@getlayers/shared";
+import { isCurrentRequestTotpExempt, requireAdminTotpSession, requirePlatformAdminPage } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +28,14 @@ const SECURITY_NAV = [
 
 export default async function AdminSecurityLayout({ children }: { children: React.ReactNode }) {
   await requirePlatformAdminPage();
+  if (!(await isCurrentRequestTotpExempt())) {
+    try {
+      await requireAdminTotpSession();
+    } catch (error) {
+      if (isAppError(error) && error.code === "NOT_FOUND") notFound();
+      throw error;
+    }
+  }
   return (
     <div style={{ display: "grid", gap: 18 }}>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>

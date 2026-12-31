@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -11,6 +12,7 @@ const schema = z.object({ orgId: z.string().trim().min(1).max(120), projectId: z
 export async function POST(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("project.source.inspect");
     const input = await readJson(request, schema);
     return jsonOk(await inspectProjectSource({ auth, orgId: input.orgId, projectId: input.projectId, requestId: input.requestId, reason: input.reason }));

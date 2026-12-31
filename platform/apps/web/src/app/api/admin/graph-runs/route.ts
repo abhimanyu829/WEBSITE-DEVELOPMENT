@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -21,6 +22,7 @@ const schema = z.discriminatedUnion("action", [
 export async function GET(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const url = new URL(request.url);
     const overview = await getSecurityGraphOverview(auth, url.searchParams.get("orgId"));
     return jsonOk({ ...overview, graphRuns: overview.runs, interruptQueue: overview.interruptQueue });
@@ -32,6 +34,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const input = await readJson(request, schema);
     if (input.action === "terminate_thread") {
       const result = await adminTerminateGraphThread(auth, {

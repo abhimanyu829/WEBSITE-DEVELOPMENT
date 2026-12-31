@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { invoiceEmailSchema } from "@getlayers/shared";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readBodyText } from "@/lib/http";
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     assertBillingPermission(auth, "invoices.manage");
     const { id } = await ctx.params;
     const rawText = await readBodyText(request, 20_000);

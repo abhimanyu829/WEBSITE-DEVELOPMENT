@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { getStore } from "@getlayers/db";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -21,6 +22,7 @@ const schema = z.object({
 export async function GET(_request: Request, ctx: Ctx) {
   try {
     assertEmailAdminPermission(await requirePlatformAdmin(), "email.analytics.view");
+    await requireAdminTotpSession();
     const { id } = await ctx.params;
     const versions = await getStore().list<Record<string, unknown>>("email_template_versions", { template_id: id }, { orderBy: "version", ascending: false });
     return jsonOk({ versions });
@@ -32,6 +34,7 @@ export async function GET(_request: Request, ctx: Ctx) {
 export async function POST(request: Request, ctx: Ctx) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     assertEmailAdminPermission(auth, "email.template.edit");
     const { id } = await ctx.params;
     const input = await readJson(request, schema);

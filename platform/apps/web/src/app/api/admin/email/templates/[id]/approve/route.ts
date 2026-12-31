@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
 import { assertEmailAdminPermission } from "@/features/email/admin-auth";
@@ -12,6 +13,7 @@ const schema = z.object({ versionId: z.string().trim().min(1).max(120).optional(
 export async function POST(request: Request, ctx: Ctx) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     assertEmailAdminPermission(auth, "email.template.approve");
     const { id } = await ctx.params;
     const input = await readJson(request, schema);

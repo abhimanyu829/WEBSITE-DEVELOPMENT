@@ -39,3 +39,6 @@ catalog:
   prettier: ^3.10.3
   turbo: ^2.11.17
   rimraf: ^6.1.6
+  otplib: ^12.0.1
+  qrcode: ^1.5.4
+  "@types/qrcode": ^1.5.6

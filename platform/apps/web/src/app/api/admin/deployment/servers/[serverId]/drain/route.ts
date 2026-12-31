@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { z } from "zod";
 import { requireElevatedAdmin } from "@/lib/auth";
@@ -16,6 +17,7 @@ const schema = z.object({
 export async function POST(request: Request, ctx: Ctx) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("deployment.server.drain");
     const elevated = await requireElevatedAdmin();
     const { serverId } = await ctx.params;

@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { requireElevatedAdmin, requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -15,6 +16,7 @@ type Ctx = { params: Promise<{ id: string }> };
 export async function POST(request: Request, ctx: Ctx) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const elevated = await requireElevatedAdmin();
     const { id } = await ctx.params;
     const input = await readJson(request, schema);

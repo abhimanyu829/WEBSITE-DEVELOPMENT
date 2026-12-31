@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { getStore } from "@getlayers/db";
 import { modelConfigUpdateSchema, type AiModelConfigRow } from "@getlayers/shared";
 import { requirePlatformAdmin } from "@/lib/auth";
@@ -11,6 +12,7 @@ type Ctx = { params: Promise<{ id: string }> };
 export async function PATCH(request: Request, ctx: Ctx) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const { id } = await ctx.params;
     const input = await readJson(request, modelConfigUpdateSchema);
     const store = getStore();
@@ -34,6 +36,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
 export async function DELETE(_request: Request, ctx: Ctx) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const { id } = await ctx.params;
     const store = getStore();
     await store.deleteModelConfig(id);

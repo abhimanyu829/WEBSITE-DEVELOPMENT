@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { getStore } from "@getlayers/db";
 import { AppError } from "@getlayers/shared";
 import { requirePlatformAdmin } from "@/lib/auth";
@@ -11,6 +12,7 @@ type Ctx = { params: Promise<{ id: string }> };
 export async function POST(_request: Request, ctx: Ctx) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const { id } = await ctx.params;
     const store = getStore();
     const row = (await store.listDlq(true)).find((item) => item.id === id);

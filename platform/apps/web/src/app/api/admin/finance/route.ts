@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { getStore } from "@getlayers/db";
 import { requireElevatedAdmin, requirePlatformAdmin } from "@/lib/auth";
@@ -16,6 +17,7 @@ const schema = z.object({
 export async function GET(request: Request) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const url = new URL(request.url);
     const report = await getFinanceReport({ from: url.searchParams.get("from"), to: url.searchParams.get("to") });
     const latest = await getStore().getOne<Record<string, unknown>>("system_settings", { key: "finance_reconciliation_latest" });
@@ -28,6 +30,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const input = await readJson(request, schema);
     if (input.repair) {
       const elevated = await requireElevatedAdmin();
@@ -36,6 +39,7 @@ export async function POST(request: Request) {
       return jsonOk(result);
     }
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const result = await reconcileFinance({ actorUserId: auth.userId, repair: false });
     return jsonOk(result);
   } catch (error) {

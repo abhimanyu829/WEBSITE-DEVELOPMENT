@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { z } from "zod";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -41,6 +42,7 @@ const patchSchema = z.object({
 export async function GET(_request: Request, ctx: Ctx) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("model.provider.manage");
     const { providerKey } = await ctx.params;
     return jsonOk(await getCustomProviderAdmin(providerKey));
@@ -52,6 +54,7 @@ export async function GET(_request: Request, ctx: Ctx) {
 export async function PATCH(request: Request, ctx: Ctx) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const auth = await requireSecurityPermission("model.provider.manage");
     const { providerKey } = await ctx.params;
     const input = await readJson(request, patchSchema);
@@ -71,6 +74,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
 export async function DELETE(request: Request, ctx: Ctx) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const auth = await requireSecurityPermission("model.provider.manage");
     const { providerKey } = await ctx.params;
     let reason: string | undefined;

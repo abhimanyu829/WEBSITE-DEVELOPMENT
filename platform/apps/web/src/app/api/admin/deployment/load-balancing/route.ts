@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { requireElevatedAdmin, requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -18,6 +19,7 @@ const schema = z.object({
 export async function GET() {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const data = await listServersAdmin();
     return jsonOk({ pools: data.pools, alerts: data.alerts, summary: data.summary });
   } catch (error) {
@@ -28,6 +30,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("deployment.server.manage");
     const elevated = await requireElevatedAdmin();
     const input = await readJson(request, schema);

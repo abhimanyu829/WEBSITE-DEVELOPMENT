@@ -22,6 +22,7 @@ const mockState = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => ({
   requirePlatformAdmin: async () => mockState.auth,
+  requireAdminTotpSession: async () => ({ id: "test-totp-session", enrollmentId: "test-enrollment", email: mockState.auth.email }),
   requireAuthContext: async () => mockState.auth,
   getAuthContext: async () => mockState.auth,
   requireElevatedAdmin: async () => {

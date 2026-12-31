@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { getStore } from "@getlayers/db";
 import { requirePlatformAdmin } from "@/lib/auth";
@@ -30,6 +31,7 @@ type Ctx = { params: Promise<{ id: string }> };
 export async function GET(_request: Request, ctx: Ctx) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("agent.terminal_policy.manage");
     const { id } = await ctx.params;
     const profile = await getStore().getOne<Record<string, unknown>>("terminal_execution_profiles", { id });
@@ -43,6 +45,7 @@ export async function GET(_request: Request, ctx: Ctx) {
 export async function PATCH(request: Request, ctx: Ctx) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const { id } = await ctx.params;
     const input = await readJson(request, schema);
     const profile = await updateTerminalProfile({ auth, id, patch: input.patch, reason: input.reason });

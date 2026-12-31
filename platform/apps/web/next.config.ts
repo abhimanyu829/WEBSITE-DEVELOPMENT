@@ -30,6 +30,7 @@ const nextConfig: NextConfig = {
     "@getlayers/cloudflare-tunnels",
     "@getlayers/custom-model-providers",
     "@getlayers/admin-access",
+    "@getlayers/admin-totp",
     "@getlayers/email-core",
     "@getlayers/email-templates",
     "@getlayers/email-automation",

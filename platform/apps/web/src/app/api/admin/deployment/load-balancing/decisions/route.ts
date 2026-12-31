@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk } from "@/lib/http";
 import { listLoadBalancingDecisions } from "@/features/production-upgrade/servers";
@@ -7,6 +8,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const url = new URL(request.url);
     const limitRaw = Number(url.searchParams.get("limit") ?? "200");
     const decisions = await listLoadBalancingDecisions({

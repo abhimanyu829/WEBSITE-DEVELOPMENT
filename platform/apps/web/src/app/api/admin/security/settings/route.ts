@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -14,6 +15,7 @@ const schema = z.discriminatedUnion("action", [
 export async function GET() {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("security.audit.read");
     return jsonOk(await getSecurityPolicyView());
   } catch (error) {
@@ -24,6 +26,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("security.policy.manage");
     const input = await readJson(request, schema);
     if (input.action === "set_setting") {

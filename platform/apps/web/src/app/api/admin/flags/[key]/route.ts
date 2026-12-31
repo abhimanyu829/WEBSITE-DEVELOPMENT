@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { getStore } from "@getlayers/db";
 import { featureFlagSchema } from "@getlayers/shared";
 import { requirePlatformAdmin } from "@/lib/auth";
@@ -10,6 +11,7 @@ type Ctx = { params: Promise<{ key: string }> };
 export async function PUT(request: Request, ctx: Ctx) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const { key } = await ctx.params;
     const input = await readJson(request, featureFlagSchema);
     const store = getStore();

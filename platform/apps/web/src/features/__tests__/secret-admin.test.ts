@@ -50,6 +50,30 @@ import { getStore, resetStoreCache } from "@getlayers/db";
 import { listAdminAccessAttempts } from "@getlayers/admin-access";
 import { NextRequest } from "next/server";
 
+const totpMock = vi.hoisted(() => ({ token: null as string | null }));
+
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: (name: string) =>
+      name === "__admin_totp_session" && totpMock.token ? { name, value: totpMock.token } : undefined,
+    set: () => undefined,
+  }),
+  headers: async () => new Headers(),
+}));
+
+async function issueTotpSession(email: string): Promise<string> {
+  const { createSession } = await import("@getlayers/admin-totp");
+  const result = await createSession(
+    "secret-admin-test-enrollment",
+    email,
+    "a".repeat(64),
+    "127.0.0.1",
+    "secret-admin-test",
+  );
+  totpMock.token = result.rawToken;
+  return result.rawToken;
+}
+
 let tempDir = "";
 let authModule: typeof import("@/lib/auth");
 let whoamiRoute: typeof import("@/app/api/auth/whoami/route");
@@ -75,6 +99,7 @@ beforeAll(async () => {
   setEnv("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "pk_test_secret_admin");
   setEnv("CLERK_SECRET_KEY", "sk_test_secret_admin");
   setEnv("ADMIN_EMAIL_ALLOWLIST", undefined);
+  setEnv("ADMIN_TOTP_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
   resetStoreCache();
   authModule = await import("@/lib/auth");
   whoamiRoute = await import("@/app/api/auth/whoami/route");
@@ -91,6 +116,7 @@ beforeEach(() => {
   mockState.claimPlatformAdmin = false;
   mockState.orgId = null;
   mockState.orgRole = null;
+  totpMock.token = null;
   setEnv("ADMIN_EMAIL_ALLOWLIST", undefined);
 });
 
@@ -172,6 +198,10 @@ describe("Secret Admin admin APIs and middleware", () => {
 
     allowlisted("luckypal5002@gmail.com");
     response = await usersRoute.GET();
+    expect(response.status).toBe(404);
+
+    await issueTotpSession("luckypal5002@gmail.com");
+    response = await usersRoute.GET();
     expect(response.status).toBe(200);
   });
 
@@ -195,13 +225,30 @@ describe("Secret Admin admin APIs and middleware", () => {
     rows = await listAdminAccessAttempts({ outcome: "middleware_denied" });
     expect(rows.some((row) => row.email === "intruder@example.com" && row.path === "/api/admin/users")).toBe(true);
 
-    // allowlisted passes through
+    // allowlisted without a TOTP session is redirected to the verify page,
+    // and admin APIs are hidden with the same 404 shape until TOTP passes.
     allowlisted("luckypal5002@gmail.com");
     response = await proxyModule.default(new NextRequest("http://localhost:3000/admin"), {} as never);
+    expect(response.headers.get("location")).toContain("/admin/verify-totp");
+    response = await proxyModule.default(new NextRequest("http://localhost:3000/api/admin/users"), {} as never);
+    expect(response.headers.get("x-middleware-rewrite") ?? "").toContain("/404");
+
+    // allowlisted with a valid TOTP session passes through
+    const issued = await issueTotpSession("luckypal5002@gmail.com");
+    response = await proxyModule.default(
+      new NextRequest("http://localhost:3000/admin", { headers: { cookie: `__admin_totp_session=${issued}` } }),
+      {} as never,
+    );
     expect(response.headers.get("x-middleware-rewrite")).toBeNull();
     expect(response.status).toBe(200);
     expect(response.headers.get("x-request-id")).toBeTruthy();
     expect(response.headers.get("www-authenticate")).toBeNull();
+
+    // allowlisted TOTP pages remain reachable without a session (behind allowlist)
+    totpMock.token = null;
+    response = await proxyModule.default(new NextRequest("http://localhost:3000/admin/verify-totp"), {} as never);
+    expect(response.headers.get("location")).toBeNull();
+    expect(response.headers.get("x-middleware-rewrite")).toBeNull();
 
     // public page unaffected
     response = await proxyModule.default(new NextRequest("http://localhost:3000/templates"), {} as never);

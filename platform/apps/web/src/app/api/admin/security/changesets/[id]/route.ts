@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { getStore } from "@getlayers/db";
 import { AppError } from "@getlayers/shared";
@@ -14,6 +15,7 @@ type Ctx = { params: Promise<{ id: string }> };
 export async function GET(_request: Request, ctx: Ctx) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("project.change.inspect");
     const { id } = await ctx.params;
     const store = getStore();
@@ -30,6 +32,7 @@ export async function GET(_request: Request, ctx: Ctx) {
 export async function POST(request: Request, ctx: Ctx) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("project.change.inspect");
     const { id } = await ctx.params;
     const input = await readJson(request, schema);

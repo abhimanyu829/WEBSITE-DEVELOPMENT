@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -15,6 +16,7 @@ const schema = z.discriminatedUnion("action", [
 export async function GET() {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("security.audit.read");
     const [deliveries, recipients] = await Promise.all([listAlertDeliveries(), listAlertRecipients()]);
     return jsonOk({ deliveries, recipients, providerConfigured: Boolean(env.securityAlertWebhookUrl && env.securityAlertWebhookToken), subject: "CRITICAL SECURITY ALERT \u2014 AI DEVELOPMENT RUNTIME" });
@@ -26,6 +28,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("security.incident.resolve");
     const input = await readJson(request, schema);
     if (input.action === "deliver") {

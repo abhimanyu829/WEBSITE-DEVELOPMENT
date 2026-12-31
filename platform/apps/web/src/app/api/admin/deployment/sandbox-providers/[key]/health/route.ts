@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { z } from "zod";
 import { handleApiError, jsonOk } from "@/lib/http";
@@ -13,6 +14,7 @@ const optionalSchema = z.object({ reason: z.string().trim().min(4).max(400).opti
 export async function POST(request: Request, ctx: Ctx) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const actor = await requireSecurityPermission("deployment.sandbox.adapter.manage");
     const elevated = await requireElevatedAdmin();
     const { key } = await ctx.params;

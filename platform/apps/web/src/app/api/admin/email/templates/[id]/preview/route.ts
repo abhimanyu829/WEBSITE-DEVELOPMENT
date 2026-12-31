@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
 import { assertEmailAdminPermission } from "@/features/email/admin-auth";
@@ -15,6 +16,7 @@ const schema = z.object({
 export async function POST(request: Request, ctx: Ctx) {
   try {
     assertEmailAdminPermission(await requirePlatformAdmin(), "email.analytics.view");
+    await requireAdminTotpSession();
     const { id } = await ctx.params;
     const input = await readJson(request, schema);
     return jsonOk(await previewEmailTemplateAdmin({ templateId: id, versionId: input.versionId ?? null, variables: input.variables ?? {} }));

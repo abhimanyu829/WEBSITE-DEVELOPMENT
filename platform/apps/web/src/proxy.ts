@@ -1,6 +1,14 @@
 import { clerkClient, clerkMiddleware } from "@clerk/nextjs/server";
 import { NextRequest, NextResponse, type NextFetchEvent } from "next/server";
 import { isPlatformAdminEmail, logAdminAccessAttempt } from "@getlayers/admin-access";
+import {
+  ADMIN_TOTP_COOKIE_NAME,
+  isAdminTotpExemptPath,
+  recordEvent,
+  revokeSession,
+  validateSession,
+  verifyFingerprint,
+} from "@getlayers/admin-totp";
 import { env } from "@/lib/env";
 import { isProtectedAuthPath } from "@/lib/safe-redirect";
 
@@ -38,6 +46,66 @@ function redirectToSignIn(request: NextRequest): NextResponse {
   return NextResponse.redirect(url);
 }
 
+function isAdminApiSurface(pathname: string): boolean {
+  return pathname === "/api/admin" || pathname.startsWith("/api/admin/");
+}
+
+function adminTotpDenied(request: NextRequest): NextResponse {
+  if (isAdminApiSurface(request.nextUrl.pathname)) return adminNotFound(request);
+  const url = request.nextUrl.clone();
+  url.pathname = "/admin/verify-totp";
+  url.search = "";
+  return NextResponse.redirect(url);
+}
+
+/**
+ * Additive TOTP gate. Runs only AFTER the Phase 44 allowlist check has passed,
+ * so non-allowlisted callers still receive the standard 404 and never learn
+ * about TOTP. Exempt paths (verify, setup, recovery and their APIs) handle
+ * their own authentication in the route/page.
+ */
+async function adminTotpMiddleware(request: NextRequest, email: string): Promise<NextResponse | null> {
+  const pathname = request.nextUrl.pathname;
+  if (isAdminTotpExemptPath(pathname)) return null;
+  if (!isAdminSurfacePath(pathname)) return null;
+
+  const isApi = isAdminApiSurface(pathname);
+  const rawToken = request.cookies.get(ADMIN_TOTP_COOKIE_NAME)?.value;
+  if (!rawToken) {
+    return adminTotpDenied(request);
+  }
+
+  const session = await validateSession(rawToken);
+  if (!session || session.email.toLowerCase() !== email.toLowerCase()) {
+    await recordEvent({
+      email,
+      eventType: "session_invalid_attempt",
+      reason: session ? "session_email_mismatch" : "session_invalid_or_expired",
+      ipAddress: request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null,
+      userAgent: request.headers.get("user-agent"),
+    });
+    return adminTotpDenied(request);
+  }
+
+  const clientFingerprint = request.headers.get("x-device-fingerprint");
+  if (clientFingerprint && !verifyFingerprint(clientFingerprint, session.deviceFingerprintHash)) {
+    await recordEvent({
+      enrollmentId: session.enrollmentId,
+      email: session.email,
+      eventType: "session_invalid_attempt",
+      reason: "fingerprint_mismatch_on_session",
+      deviceFingerprintHash: clientFingerprint,
+    });
+    await revokeSession(session.id, "fingerprint_mismatch");
+    return adminTotpDenied(request);
+  }
+
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-admin-totp-session-id", session.id);
+  requestHeaders.set("x-admin-totp-email", session.email);
+  return NextResponse.next({ request: { headers: requestHeaders } });
+}
+
 const clerkHandler = clerkEnabled
   ? clerkMiddleware(async (auth, request) => {
       const pathname = request.nextUrl.pathname;
@@ -53,6 +121,9 @@ const clerkHandler = clerkEnabled
           await logAdminAccessAttempt({ path: pathname, method, request, userId, email, outcome: "middleware_denied" });
           return adminNotFound(request);
         }
+        // Phase 44 allowlist passed: now enforce the additive TOTP gate.
+        const totpResponse = await adminTotpMiddleware(request, email!);
+        if (totpResponse) return totpResponse;
       }
       // Strict authentication gate: dashboard, admin, studio, projects and onboarding
       // are never reachable without a real Clerk session (Google/GitHub OAuth or email).
@@ -60,7 +131,7 @@ const clerkHandler = clerkEnabled
         const { userId } = await auth();
         if (!userId) return redirectToSignIn(request);
       }
-      return NextResponse.next();
+      return NextResponse.next({ request: { headers: new Headers(request.headers) } });
     })
   : null;
 

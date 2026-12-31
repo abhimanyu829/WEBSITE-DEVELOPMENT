@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -40,6 +41,7 @@ const updateCatalogSchema = z.object({
 export async function GET() {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const plans = await getLivePlanCatalog();
     return jsonOk({ plans });
   } catch (error) {
@@ -50,6 +52,7 @@ export async function GET() {
 export async function PUT(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const input = await readJson(request, updateCatalogSchema);
     const updated = await savePlanCatalogConfig({
       actorUserId: auth.userId,

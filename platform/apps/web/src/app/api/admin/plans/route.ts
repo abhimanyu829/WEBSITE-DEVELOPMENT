@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { getStore } from "@getlayers/db";
 import { requirePlatformAdmin } from "@/lib/auth";
@@ -21,6 +22,7 @@ const schema = z.object({
 export async function GET() {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const [plans, pricing, controls, subscriptions] = await Promise.all([
       listPlanVersions(),
       getStore().list<Record<string, unknown>>("plan_pricing_versions", {}, { orderBy: "created_at", ascending: false, limit: 100 }),
@@ -36,6 +38,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const input = await readJson(request, schema);
     const version = await createPlanVersion({
       actorUserId: auth.userId,

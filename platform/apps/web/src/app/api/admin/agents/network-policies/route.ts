@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { getStore } from "@getlayers/db";
 import { requirePlatformAdmin } from "@/lib/auth";
@@ -23,6 +24,7 @@ const schema = z.object({
 export async function GET() {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("security.policy.manage");
     await ensureAgentSeed();
     const policies = await getStore().list<Record<string, unknown>>("network_egress_policies", {}, { limit: 100 });
@@ -35,6 +37,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("security.policy.manage");
     const input = await readJson(request, schema);
     const reason = requireReason(input.reason, "update network egress policy");

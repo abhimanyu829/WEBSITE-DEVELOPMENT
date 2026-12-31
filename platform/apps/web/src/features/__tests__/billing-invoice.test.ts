@@ -1,3 +1,20 @@
+vi.mock("@/lib/auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/auth")>();
+  return {
+    ...actual,
+    requireAdminTotpSession: async () => ({
+      id: "test-totp-session",
+      enrollmentId: "test-enrollment",
+      email: "demo@abhibhideveloper.tech",
+      deviceFingerprintHash: "a".repeat(64),
+      createdAt: new Date(),
+      lastActivityAt: new Date(),
+      expiresAt: new Date(Date.now() + 1_800_000),
+      absoluteExpiresAt: new Date(Date.now() + 7_200_000),
+    }),
+  };
+});
+
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

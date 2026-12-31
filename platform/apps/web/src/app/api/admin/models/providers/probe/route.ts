@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -20,6 +21,7 @@ const probeSchema = z.object({
 export async function POST(request: Request) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("model.provider.manage");
     const input = await readJson(request, probeSchema);
     const key = (input.providerKey || "probe").toLowerCase().replace(/[^a-z0-9_-]/g, "") || "probe";

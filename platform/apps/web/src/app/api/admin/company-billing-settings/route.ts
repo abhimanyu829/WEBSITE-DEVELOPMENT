@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { getStore } from "@getlayers/db";
 import { companyBillingSettingsSchema } from "@getlayers/shared";
 import { getCompanyBillingSettings } from "@getlayers/invoicing";
@@ -11,6 +12,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     assertAnyBillingPermission(auth, ["billing.company.manage", "invoices.manage"]);
     const settings = await getCompanyBillingSettings(getStore() as never);
     return jsonOk({ settings });
@@ -22,6 +24,7 @@ export async function GET() {
 export async function PUT(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     assertBillingPermission(auth, "billing.company.manage");
     const rawText = await readBodyText(request, 100_000);
     let raw: unknown;

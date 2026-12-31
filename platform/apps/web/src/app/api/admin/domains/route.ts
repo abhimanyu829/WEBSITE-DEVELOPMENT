@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { requireElevatedAdmin, requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -15,6 +16,7 @@ const schema = z.object({
 export async function GET() {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     return jsonOk(await listAdminDomains());
   } catch (error) {
     return handleApiError(error);
@@ -24,6 +26,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const input = await readJson(request, schema);
     const elevated = await requireElevatedAdmin();
     const registrar = await setRegistrarStatus({ actorUserId: elevated.userId, key: input.key, status: input.status, reason: input.reason });

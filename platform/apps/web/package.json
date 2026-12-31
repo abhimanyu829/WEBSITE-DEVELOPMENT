@@ -49,6 +49,7 @@
     "@getlayers/studio-vision": "workspace:*",
     "@getlayers/studio-testing": "workspace:*",
     "@getlayers/admin-access": "workspace:*",
+    "@getlayers/admin-totp": "workspace:*",
     "@getlayers/email-core": "workspace:*",
     "@getlayers/email-templates": "workspace:*",
     "@getlayers/email-automation": "workspace:*",

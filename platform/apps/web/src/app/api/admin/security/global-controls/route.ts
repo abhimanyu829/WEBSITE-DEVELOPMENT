@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { getStore } from "@getlayers/db";
 import { requirePlatformAdmin } from "@/lib/auth";
@@ -17,6 +18,7 @@ const schema = z.discriminatedUnion("action", [
 export async function GET() {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("security.audit.read");
     const store = getStore();
     const [controls, suspendedAccounts, workspaceStates, terminalHealth] = await Promise.all([
@@ -34,6 +36,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("security.policy.manage");
     const input = await readJson(request, schema);
     if (input.action === "set") {

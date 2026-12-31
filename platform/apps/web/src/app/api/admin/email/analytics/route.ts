@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { handleApiError, jsonOk } from "@/lib/http";
 import { assertEmailAdminPermission } from "@/features/email/admin-auth";
 import { requirePlatformAdmin } from "@/lib/auth";
@@ -8,6 +9,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
     assertEmailAdminPermission(await requirePlatformAdmin(), "email.analytics.view");
+    await requireAdminTotpSession();
     const url = new URL(request.url);
     return jsonOk(await getEmailAnalyticsAdmin({
       ...(url.searchParams.get("from") ? { from: String(url.searchParams.get("from")) } : {}),

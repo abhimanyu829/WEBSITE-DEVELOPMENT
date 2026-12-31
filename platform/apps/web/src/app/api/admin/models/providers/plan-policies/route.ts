@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { z } from "zod";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -27,6 +28,7 @@ const schema = z.object({
 export async function GET() {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("model.provider.manage");
     const data = await listCustomProvidersAdmin();
     const providerRows = data.providers as Array<Record<string, unknown>>;
@@ -45,6 +47,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const auth = await requireSecurityPermission("model.provider.manage");
     const input = await readJson(request, schema);
     const result = await updateCustomProviderPlanPolicies({

@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { requireElevatedAdmin, requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -86,6 +87,7 @@ const schema = z.discriminatedUnion("action", [
 export async function GET(request: Request) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const url = new URL(request.url);
     const orgId = url.searchParams.get("orgId");
     const userId = url.searchParams.get("userId");
@@ -100,6 +102,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const input = await readJson(request, schema);
     if (input.action === "simulate") {
       const so = input.simulatedOverrides;
@@ -126,6 +129,7 @@ export async function POST(request: Request) {
     }
     if (input.action === "set_override") {
       const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
       const override = await setFeatureOverride({
         actorUserId: auth.userId,
         scope: input.scope,
@@ -141,6 +145,7 @@ export async function POST(request: Request) {
     }
     if (input.action === "update_definition") {
       const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
       const definition = await updateFeatureDefinition({
         actorUserId: auth.userId,
         featureKey: input.featureKey,
@@ -154,11 +159,13 @@ export async function POST(request: Request) {
     }
     if (input.action === "snapshot") {
       const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
       const snapshot = await snapshotFeaturePolicy({ actorUserId: auth.userId, featureKey: input.featureKey, note: input.note, reason: input.reason });
       return jsonOk({ snapshot }, 201);
     }
     if (input.action === "set_rollout") {
       const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
       if (input.status === "kill_switch") {
         await requireElevatedAdmin();
       }

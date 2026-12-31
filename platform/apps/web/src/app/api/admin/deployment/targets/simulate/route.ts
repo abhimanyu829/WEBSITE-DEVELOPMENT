@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk } from "@/lib/http";
 import { simulateDeploymentTarget } from "@/features/production-upgrade/targets";
@@ -8,6 +9,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
     await requirePlatformAdmin();
+    await requireAdminTotpSession();
     const url = new URL(request.url);
     const plan = url.searchParams.get("plan");
     const orgId = url.searchParams.get("orgId");

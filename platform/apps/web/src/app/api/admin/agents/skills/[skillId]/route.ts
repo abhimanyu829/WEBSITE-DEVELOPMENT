@@ -1,3 +1,4 @@
+import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
@@ -15,6 +16,7 @@ type Ctx = { params: Promise<{ skillId: string }> };
 export async function PATCH(request: Request, ctx: Ctx) {
   try {
     const auth = await requirePlatformAdmin();
+    await requireAdminTotpSession();
     await requireSecurityPermission("security.policy.manage");
     const { skillId } = await ctx.params;
     const input = await readJson(request, schema);
