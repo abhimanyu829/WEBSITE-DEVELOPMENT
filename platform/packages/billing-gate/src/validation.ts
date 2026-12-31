@@ -36,6 +36,8 @@ export function normalizeBillingProfile(row: BillingProfileRow | Record<string, 
     phone,
     verified: record.billing_email_verified === true,
     verifiedAt: str(record.billing_email_verified_at) || null,
+    phoneVerified: record.billing_phone_verified === true,
+    phoneVerifiedAt: str(record.billing_phone_verified_at) || null,
   };
 }
 
@@ -112,7 +114,7 @@ export function deriveStateCode(taxId: string | null | undefined, stateName?: st
  */
 export function checkBillingProfileCompleteness(row: BillingProfileRow | Record<string, unknown> | null | undefined): BillingProfileCompleteness {
   const profile = normalizeBillingProfile(row);
-  if (!profile) return { complete: false, verified: false, missingFields: ["profile"] };
+  if (!profile) return { complete: false, verified: false, phoneVerified: false, missingFields: ["profile"] };
   const missing: string[] = [];
   if (profile.fullName.length < 2) missing.push("full_name");
   if (!isValidEmail(profile.billingEmail)) missing.push("billing_email");
@@ -122,5 +124,5 @@ export function checkBillingProfileCompleteness(row: BillingProfileRow | Record<
   if (profile.postalCode.length < 3) missing.push("postal_code");
   if (!/^[A-Z]{2}$/.test(profile.country)) missing.push("country");
   if (!profile.phone || !billablePhone(profile.phone)) missing.push("phone");
-  return { complete: missing.length === 0, verified: profile.verified, missingFields: missing };
+  return { complete: missing.length === 0, verified: profile.verified, phoneVerified: profile.phoneVerified, missingFields: missing };
 }

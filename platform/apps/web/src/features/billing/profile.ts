@@ -4,12 +4,16 @@ import {
   getBillingProfileStatus,
   saveBillingProfile,
   sendBillingEmailVerification,
+  sendBillingPhoneVerification,
   verifyBillingEmailCode,
+  verifyBillingPhoneCode,
   type BillingGateStore,
+  type BillingPhoneVerificationDelivery,
   type BillingProfileStatus,
   type BillingVerificationDelivery,
 } from "@getlayers/billing-gate";
 import { deliverBillingVerificationEmail } from "./email";
+import { defaultVobizOtpDelivery } from "./vobiz-sms";
 
 export interface BillingProfileRouteInput {
   full_name?: unknown;
@@ -62,7 +66,7 @@ export async function saveOrgBillingProfile(input: {
   orgId: string;
   userId?: string | null;
   payload: Record<string, unknown>;
-}): Promise<{ profile: BillingProfileStatus; emailChanged: boolean; resetVerification: boolean }> {
+}): Promise<{ profile: BillingProfileStatus; emailChanged: boolean; phoneChanged: boolean; resetVerification: boolean }> {
   const store = getStore();
   const normalized = normalizeBillingProfilePayload(input.payload) as {
     full_name: string;
@@ -104,7 +108,7 @@ export async function saveOrgBillingProfile(input: {
     profile: clean,
   });
   const profile = await getBillingProfileForOrg(input.orgId);
-  return { profile, emailChanged: saved.emailChanged, resetVerification: saved.resetVerification };
+  return { profile, emailChanged: saved.emailChanged, phoneChanged: saved.phoneChanged, resetVerification: saved.resetVerification };
 }
 
 export async function requestBillingEmailVerification(input: {
@@ -134,6 +138,41 @@ export async function verifyOrgBillingEmail(input: {
 }): Promise<{ verified: boolean; verifiedAt: string }> {
   const store = getStore();
   return verifyBillingEmailCode({
+    store: store as unknown as BillingGateStore,
+    orgId: input.orgId,
+    userId: input.userId ?? null,
+    code: input.code,
+    ...(input.now ? { now: input.now } : {}),
+  });
+}
+
+export async function requestBillingPhoneVerification(input: {
+  orgId: string;
+  userId?: string | null;
+  phone?: string | undefined;
+  deliver?: BillingPhoneVerificationDelivery;
+  now?: Date;
+}): Promise<{ verificationId: string; expiresAt: string; phoneChanged: boolean; delivered: boolean }> {
+  const store = getStore();
+  const deliver = input.deliver ?? defaultVobizOtpDelivery;
+  return sendBillingPhoneVerification({
+    store: store as unknown as BillingGateStore,
+    orgId: input.orgId,
+    userId: input.userId ?? null,
+    ...(input.phone !== undefined ? { phone: input.phone } : {}),
+    ...(input.now ? { now: input.now } : {}),
+    deliver,
+  });
+}
+
+export async function verifyOrgBillingPhone(input: {
+  orgId: string;
+  userId?: string | null;
+  code: string;
+  now?: Date;
+}): Promise<{ verified: boolean; verifiedAt: string }> {
+  const store = getStore();
+  return verifyBillingPhoneCode({
     store: store as unknown as BillingGateStore,
     orgId: input.orgId,
     userId: input.userId ?? null,

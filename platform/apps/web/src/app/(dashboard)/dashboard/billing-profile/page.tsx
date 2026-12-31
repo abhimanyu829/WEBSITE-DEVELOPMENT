@@ -44,7 +44,7 @@ export default async function BillingProfilePage({ searchParams }: { searchParam
       <div className="alert info" style={{ marginBottom: 20 }}>
         <ShieldCheck size={16} style={{ flex: "0 0 auto", marginTop: 2 }} />
         <span>
-          <strong>Pre-payment gate.</strong> Checkout stays blocked with <code>BILLING_PROFILE_MISSING</code>, <code>BILLING_PROFILE_INCOMPLETE</code> or <code>BILLING_EMAIL_UNVERIFIED</code> until this profile is complete and verified.
+          <strong>Pre-payment gate.</strong> Checkout stays blocked with <code>BILLING_PROFILE_MISSING</code>, <code>BILLING_PROFILE_INCOMPLETE</code>, <code>BILLING_EMAIL_UNVERIFIED</code> or <code>BILLING_PHONE_UNVERIFIED</code> until this profile is complete and both email and mobile OTP are verified.
         </span>
       </div>
 
@@ -64,6 +64,7 @@ export default async function BillingProfilePage({ searchParams }: { searchParam
         }}
         initialComplete={status.complete}
         initialVerified={status.verified}
+        initialPhoneVerified={status.phoneVerified}
         missingFields={status.missingFields}
         reason={params.reason}
       />

@@ -44,6 +44,8 @@ export interface BillingProfileRow {
   phone?: string | null;
   billing_email_verified: boolean;
   billing_email_verified_at?: string | null;
+  billing_phone_verified?: boolean;
+  billing_phone_verified_at?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -62,11 +64,14 @@ export interface BillingNormalizedProfile {
   phone: string | null;
   verified: boolean;
   verifiedAt: string | null;
+  phoneVerified: boolean;
+  phoneVerifiedAt: string | null;
 }
 
 export interface BillingProfileCompleteness {
   complete: boolean;
   verified: boolean;
+  phoneVerified: boolean;
   missingFields: string[];
 }
 
@@ -97,3 +102,26 @@ export type BillingVerificationDelivery = (input: {
   code: string;
   expiresAt: string;
 }) => Promise<void | { delivered: boolean; simulated?: boolean }> | void;
+
+export interface BillingPhoneVerificationRow {
+  id: string;
+  org_id: string;
+  phone: string;
+  code_hash: string;
+  expires_at: string;
+  attempts: number;
+  max_attempts: number;
+  consumed_at?: string | null;
+  invalidated_at?: string | null;
+  delivery_status?: string;
+  delivery_error?: string | null;
+  provider_message_id?: string | null;
+  created_at?: string;
+  metadata?: Record<string, unknown> | null;
+}
+
+export type BillingPhoneVerificationDelivery = (input: {
+  to: string;
+  code: string;
+  expiresAt: string;
+}) => Promise<void | { delivered: boolean; providerMessageId?: string | null }> | void;

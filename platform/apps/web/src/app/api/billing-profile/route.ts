@@ -15,6 +15,7 @@ export async function GET() {
       profile: status.profile,
       complete: status.complete,
       verified: status.verified,
+      phoneVerified: status.phoneVerified,
       missingFields: status.missingFields,
       redirectTo: BILLING_PROFILE_REDIRECT,
     });
@@ -49,14 +50,16 @@ async function upsert(request: Request): Promise<Response> {
       );
     }
     const saved = await saveOrgBillingProfile({ orgId: auth.orgId, userId: auth.userId, payload: parsed.data as unknown as Record<string, unknown> });
-    logEvent("info", "billing_profile.saved", { requestId, orgId: auth.orgId, emailChanged: saved.emailChanged, verified: saved.profile.verified });
+    logEvent("info", "billing_profile.saved", { requestId, orgId: auth.orgId, emailChanged: saved.emailChanged, phoneChanged: saved.phoneChanged, verified: saved.profile.verified, phoneVerified: saved.profile.phoneVerified });
     return jsonOk({
       profile: saved.profile.profile,
       complete: saved.profile.complete,
       verified: saved.profile.verified,
+      phoneVerified: saved.profile.phoneVerified,
       missingFields: saved.profile.missingFields,
       redirectTo: BILLING_PROFILE_REDIRECT,
       emailChanged: saved.emailChanged,
+      phoneChanged: saved.phoneChanged,
       resetVerification: saved.resetVerification,
     });
   } catch (error) {

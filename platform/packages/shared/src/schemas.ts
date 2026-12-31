@@ -192,6 +192,22 @@ export const billingEmailVerifySchema = z.object({
   code: z.string().trim().min(1).max(16),
 });
 
+export const billingPhoneSendSchema = z.object({
+  phone: z
+    .string()
+    .trim()
+    .max(32)
+    .refine((value) => BILLING_PHONE_REGEX.test(value.replace(/[\s\-().]/g, "")), "Enter a valid international phone number (e.g. +919876543210).")
+    .optional(),
+});
+
+export const billingPhoneVerifySchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, "Enter the 6-digit numeric OTP."),
+});
+
 export const companyBillingSettingsSchema = z.object({
   legal_name: z.string().trim().min(2).max(200),
   company_name: z.string().trim().min(2).max(200),

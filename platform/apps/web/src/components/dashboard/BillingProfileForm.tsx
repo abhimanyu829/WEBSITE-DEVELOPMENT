@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { CheckCircle2, Loader2, MailCheck, Save, ShieldAlert, Send } from "lucide-react";
+import { CheckCircle2, Loader2, MailCheck, Save, ShieldAlert, Send, Smartphone } from "lucide-react";
 import { apiRequest } from "@/lib/api-client";
 
 export interface BillingProfileInitial {
@@ -24,12 +24,14 @@ export function BillingProfileForm({
   initial,
   initialComplete,
   initialVerified,
+  initialPhoneVerified = false,
   missingFields,
   reason,
 }: {
   initial: BillingProfileInitial;
   initialComplete: boolean;
   initialVerified: boolean;
+  initialPhoneVerified?: boolean;
   missingFields: string[];
   reason?: string | undefined;
 }) {
@@ -37,12 +39,15 @@ export function BillingProfileForm({
   const [form, setForm] = useState<BillingProfileInitial>(initial);
   const [complete, setComplete] = useState(initialComplete);
   const [verified, setVerified] = useState(initialVerified);
+  const [phoneVerified, setPhoneVerified] = useState(initialPhoneVerified);
   const [missing, setMissing] = useState<string[]>(missingFields);
   const [code, setCode] = useState("");
+  const [phoneOtp, setPhoneOtp] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [codeSent, setCodeSent] = useState(false);
+  const [phoneOtpSent, setPhoneOtpSent] = useState(false);
 
   function update<K extends keyof BillingProfileInitial>(key: K, value: BillingProfileInitial[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -52,7 +57,7 @@ export function BillingProfileForm({
     setBusy("save");
     setError(null);
     setNotice(null);
-    const result = await apiRequest<{ complete: boolean; verified: boolean; missingFields: string[]; emailChanged: boolean; resetVerification: boolean }>(
+    const result = await apiRequest<{ complete: boolean; verified: boolean; phoneVerified?: boolean; missingFields: string[]; emailChanged: boolean; phoneChanged?: boolean; resetVerification: boolean }>(
       "/api/billing-profile",
       { method: "PUT", body: form },
     );
@@ -63,10 +68,19 @@ export function BillingProfileForm({
     }
     setComplete(result.data.complete);
     setVerified(result.data.verified);
+    if (typeof result.data.phoneVerified === "boolean") setPhoneVerified(result.data.phoneVerified);
     setMissing(result.data.missingFields ?? []);
-    if (result.data.emailChanged) {
-      setNotice("Billing email changed. Verification was reset — send a new code to verify this address.");
-      setCodeSent(false);
+    if (result.data.emailChanged || result.data.phoneChanged) {
+      const parts: string[] = [];
+      if (result.data.emailChanged) {
+        parts.push("Billing email changed — verify the new email.");
+        setCodeSent(false);
+      }
+      if (result.data.phoneChanged) {
+        parts.push("Mobile number changed — verify the new number via OTP.");
+        setPhoneOtpSent(false);
+      }
+      setNotice(parts.join(" "));
     } else {
       setNotice("Billing profile saved.");
     }
@@ -114,7 +128,51 @@ export function BillingProfileForm({
     setVerified(true);
     setCode("");
     setCodeSent(false);
-    setNotice("Billing email verified. You can now complete payments.");
+    setNotice(phoneVerified ? "Billing email verified. You can now complete payments." : "Billing email verified. Next, verify your mobile number via OTP.");
+    router.refresh();
+  }
+
+  async function sendPhoneOtp() {
+    setBusy("send-phone");
+    setError(null);
+    setNotice(null);
+    if (!initialPhoneVerified || form.phone !== initial.phone) {
+      const saved = await save();
+      if (!saved) {
+        setBusy(null);
+        return;
+      }
+    }
+    const result = await apiRequest<{ expiresAt: string; delivered: boolean }>("/api/billing-profile/phone/send-verification", {
+      method: "POST",
+      body: { phone: form.phone },
+    });
+    setBusy(null);
+    if (!result.ok || !result.data) {
+      setError(result.error ?? "Could not send SMS OTP. Please try again.");
+      return;
+    }
+    setPhoneOtpSent(true);
+    setNotice("A 6-digit OTP was sent to your mobile number. It expires in 10 minutes.");
+  }
+
+  async function verifyPhone() {
+    setBusy("verify-phone");
+    setError(null);
+    setNotice(null);
+    const result = await apiRequest<{ verified: boolean }>("/api/billing-profile/phone/verify", {
+      method: "POST",
+      body: { code: phoneOtp },
+    });
+    setBusy(null);
+    if (!result.ok || !result.data?.verified) {
+      setError(result.error ?? "That OTP is invalid or expired.");
+      return;
+    }
+    setPhoneVerified(true);
+    setPhoneOtp("");
+    setPhoneOtpSent(false);
+    setNotice(verified ? "Mobile number verified. You can now complete payments." : "Mobile number verified. Next, verify your billing email.");
     router.refresh();
   }
 
@@ -202,6 +260,10 @@ export function BillingProfileForm({
           <dd>
             <span className={`badge ${verified ? "success" : "danger"}`}>{verified ? "Verified" : "Not verified"}</span>
           </dd>
+          <dt>Mobile OTP</dt>
+          <dd>
+            <span className={`badge ${phoneVerified ? "success" : "danger"}`}>{phoneVerified ? "Verified" : "Not verified"}</span>
+          </dd>
         </dl>
         <div style={{ display: "grid", gap: 12, marginTop: 16 }}>
           <button type="button" className="btn btn-ghost" onClick={() => void sendCode()} disabled={busy !== null || !form.billing_email}>
@@ -224,6 +286,33 @@ export function BillingProfileForm({
             Verify billing email
           </button>
           {codeSent && <p className="faint" style={{ fontSize: 12 }}>Code sent. Check the billing inbox — codes are never shown in the app or logs.</p>}
+        </div>
+
+        <hr style={{ margin: "20px 0", borderColor: "var(--border, rgba(255,255,255,0.12))" }} />
+        <h3>Mobile OTP verification</h3>
+        <p>Required before any subscription or credit purchase. We send a 6-digit SMS OTP via Vobiz that expires in 10 minutes (maximum 5 attempts).</p>
+        <div style={{ display: "grid", gap: 12, marginTop: 14 }}>
+          <button type="button" className="btn btn-ghost" onClick={() => void sendPhoneOtp()} disabled={busy !== null || !form.phone}>
+            {busy === "send-phone" ? <Loader2 size={15} className="spin" /> : <Send size={15} />}
+            Send mobile OTP
+          </button>
+          <div className="field">
+            <label htmlFor="bp-phone-otp">6-digit SMS OTP</label>
+            <input
+              id="bp-phone-otp"
+              inputMode="numeric"
+              style={{ ...inputStyle, letterSpacing: "0.25em", fontWeight: 600 }}
+              placeholder="123456"
+              value={phoneOtp}
+              maxLength={6}
+              onChange={(e) => setPhoneOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+            />
+          </div>
+          <button type="button" className="btn btn-primary" onClick={() => void verifyPhone()} disabled={busy !== null || phoneOtp.length !== 6}>
+            {busy === "verify-phone" ? <Loader2 size={15} className="spin" /> : <Smartphone size={15} />}
+            Verify mobile number
+          </button>
+          {phoneOtpSent && <p className="faint" style={{ fontSize: 12 }}>OTP sent via SMS. Codes are hashed server-side and never shown in logs.</p>}
         </div>
       </section>
     </div>

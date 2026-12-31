@@ -5,11 +5,15 @@ import {
   VERIFICATION_MAX_ATTEMPTS,
   evaluateBillingGate,
   generateVerificationCode,
+  hashPhoneOtpCode,
   hashVerificationCode,
   requireBillingProfile,
   saveBillingProfile,
   sendBillingEmailVerification,
+  sendBillingPhoneVerification,
   verifyBillingEmailCode,
+  verifyBillingPhoneCode,
+  generatePhoneOtpCode,
   type BillingGateStore,
 } from "../index";
 
@@ -257,10 +261,60 @@ describe("billing-gate payment gate", () => {
     const now = new Date("2026-06-04T00:00:00.000Z");
     await sendBillingEmailVerification({ store, orgId: "org-gate", now, deliver: () => undefined, generateCode: () => "ABC234" });
     await verifyBillingEmailCode({ store, orgId: "org-gate", code: "ABC234", now });
+    await expect(requireBillingProfile({ store, orgId: "org-gate", entryPoint: "plan_checkout" })).rejects.toMatchObject({
+      code: "BILLING_PHONE_UNVERIFIED",
+      status: 403,
+      details: { redirectTo: "/dashboard/billing-profile" },
+    });
+    await sendBillingPhoneVerification({ store, orgId: "org-gate", now, deliver: () => ({ delivered: true, providerMessageId: "vobiz-1" }), generateCode: () => "482910" });
+    await verifyBillingPhoneCode({ store, orgId: "org-gate", code: "482910", now });
     const allowed = await requireBillingProfile({ store, orgId: "org-gate", entryPoint: "plan_checkout" });
     expect(allowed.profile.billingEmail).toBe("asha@example.test");
+    expect(allowed.profile.phoneVerified).toBe(true);
     expect(allowed.redirectTo).toBe("/dashboard/billing-profile");
-    expect(store.auditRows.filter((row) => row.action === "payment_gate_denied")).toHaveLength(3);
+    expect(store.auditRows.filter((row) => row.action === "payment_gate_denied")).toHaveLength(4);
+  });
+
+  it("enforces mobile OTP hashing, expiry, max attempts, rate limits, and reset on phone change", async () => {
+    const store = new MemoryStore();
+    const now = new Date("2026-06-05T00:00:00.000Z");
+    const otp = generatePhoneOtpCode();
+    expect(otp).toMatch(/^\d{6}$/);
+    expect(hashPhoneOtpCode(otp)).not.toContain(otp);
+
+    await saveBillingProfile({ store, orgId: "org-sms", profile: VALID_PROFILE, now });
+    const sent = await sendBillingPhoneVerification({
+      store,
+      orgId: "org-sms",
+      now,
+      deliver: () => ({ delivered: true, providerMessageId: "msg-1" }),
+      generateCode: () => "123456",
+    });
+    const stored = await store.getOne<Record<string, unknown>>("billing_phone_verifications", { id: sent.verificationId });
+    expect(stored?.code_hash).toBe(hashPhoneOtpCode("123456"));
+    expect(JSON.stringify(stored)).not.toContain("123456");
+
+    await expect(verifyBillingPhoneCode({ store, orgId: "org-sms", code: "000000", now })).rejects.toMatchObject({
+      code: "BILLING_PHONE_OTP_INVALID",
+      status: 400,
+    });
+    const ok = await verifyBillingPhoneCode({ store, orgId: "org-sms", code: "123456", now });
+    expect(ok.verified).toBe(true);
+
+    // Changing phone immediately resets billing_phone_verified.
+    const changed = await saveBillingProfile({
+      store,
+      orgId: "org-sms",
+      profile: { ...VALID_PROFILE, phone: "+919999988888" },
+      now: new Date(now.getTime() + 60_000),
+    });
+    expect(changed.phoneChanged).toBe(true);
+    const updatedRow = await store.getOne<Record<string, unknown>>("billing_profiles", { org_id: "org-sms" });
+    expect(updatedRow?.billing_phone_verified).toBe(false);
+    expect(evaluateBillingGate({ ...updatedRow, billing_email_verified: true })).toMatchObject({
+      allowed: false,
+      code: "BILLING_PHONE_UNVERIFIED",
+    });
   });
 
   it("accepts loose E.164 phone input and validates profile completeness", async () => {

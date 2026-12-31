@@ -5,7 +5,11 @@ import { appendBillingProfileEvent } from "./verification";
 
 export const BILLING_PROFILE_REDIRECT = "/dashboard/billing-profile";
 
-export type BillingGateDecisionCode = "BILLING_PROFILE_MISSING" | "BILLING_PROFILE_INCOMPLETE" | "BILLING_EMAIL_UNVERIFIED";
+export type BillingGateDecisionCode =
+  | "BILLING_PROFILE_MISSING"
+  | "BILLING_PROFILE_INCOMPLETE"
+  | "BILLING_EMAIL_UNVERIFIED"
+  | "BILLING_PHONE_UNVERIFIED";
 
 export interface BillingGateDecision {
   allowed: boolean;
@@ -42,6 +46,15 @@ export function evaluateBillingGate(row: BillingProfileRow | Record<string, unkn
       redirectTo: BILLING_PROFILE_REDIRECT,
     };
   }
+  if (!completeness.phoneVerified) {
+    return {
+      allowed: false,
+      code: "BILLING_PHONE_UNVERIFIED",
+      profile,
+      missingFields: [],
+      redirectTo: BILLING_PROFILE_REDIRECT,
+    };
+  }
   return { allowed: true, profile, missingFields: [], redirectTo: BILLING_PROFILE_REDIRECT };
 }
 
@@ -49,6 +62,7 @@ const GATE_MESSAGES: Record<BillingGateDecisionCode, string> = {
   BILLING_PROFILE_MISSING: "Complete your billing profile before making a payment.",
   BILLING_PROFILE_INCOMPLETE: "Your billing profile is incomplete. Add the missing billing details before making a payment.",
   BILLING_EMAIL_UNVERIFIED: "Verify your billing email before making a payment.",
+  BILLING_PHONE_UNVERIFIED: "Verify your mobile number via OTP before making a payment.",
 };
 
 export interface RequireBillingProfileInput {

@@ -3,6 +3,7 @@ import { AppError } from "@getlayers/shared";
 import type {
   BillingGateStore,
   BillingNormalizedProfile,
+  BillingPhoneVerificationRow,
   BillingProfileRow,
   BillingVerificationDelivery,
   BillingVerificationRow,
@@ -69,6 +70,7 @@ export interface BillingProfileStatus {
   raw: BillingProfileRow | null;
   complete: boolean;
   verified: boolean;
+  phoneVerified: boolean;
   missingFields: string[];
 }
 
@@ -76,7 +78,14 @@ export async function getBillingProfileStatus(store: BillingGateStore, orgId: st
   const raw = await getBillingProfileRow(store, orgId);
   const profile = normalizeBillingProfile(raw);
   const completeness = checkBillingProfileCompleteness(raw);
-  return { profile, raw, complete: completeness.complete, verified: Boolean(profile?.verified) && completeness.complete, missingFields: completeness.missingFields };
+  return {
+    profile,
+    raw,
+    complete: completeness.complete,
+    verified: Boolean(profile?.verified) && completeness.complete,
+    phoneVerified: Boolean(profile?.phoneVerified) && completeness.complete,
+    missingFields: completeness.missingFields,
+  };
 }
 
 export interface SaveBillingProfileInput {
@@ -107,7 +116,7 @@ export interface SaveBillingProfileInput {
  * immediately resets `billing_email_verified` and invalidates outstanding
  * verification codes so proof of ownership is re-established.
  */
-export async function saveBillingProfile(input: SaveBillingProfileInput): Promise<{ profile: BillingProfileRow; emailChanged: boolean; resetVerification: boolean }> {
+export async function saveBillingProfile(input: SaveBillingProfileInput): Promise<{ profile: BillingProfileRow; emailChanged: boolean; phoneChanged: boolean; resetVerification: boolean }> {
   const now = input.now ?? new Date();
   const nowIso = now.toISOString();
   const email = normalizeEmail(input.profile.billing_email);
@@ -124,6 +133,9 @@ export async function saveBillingProfile(input: SaveBillingProfileInput): Promis
   const existing = await getBillingProfileRow(input.store, input.orgId);
   const previousEmail = existing ? normalizeEmail(String(existing.billing_email ?? "")) : null;
   const emailChanged = previousEmail !== null ? previousEmail !== email : false;
+  const previousPhoneRaw = existing?.phone ? String(existing.phone) : null;
+  const previousPhone = previousPhoneRaw ? normalizePhone(previousPhoneRaw) ?? previousPhoneRaw.trim() : null;
+  const phoneChanged = previousPhone !== null ? previousPhone !== phoneNormalized : false;
   const company = (input.profile.company_name ?? input.profile.company ?? "").trim() || null;
   const taxId = (input.profile.tax_id ?? input.profile.gstin ?? "").trim().toUpperCase() || null;
   const street = (input.profile.street ?? input.profile.address_line1 ?? "").trim();
@@ -150,6 +162,10 @@ export async function saveBillingProfile(input: SaveBillingProfileInput): Promis
     fields.billing_email_verified = false;
     fields.billing_email_verified_at = null;
   }
+  if (phoneChanged || !existing) {
+    fields.billing_phone_verified = false;
+    fields.billing_phone_verified_at = null;
+  }
   let row: BillingProfileRow;
   if (existing) {
     const updated = await input.store.updateRows("billing_profiles", { id: existing.id }, fields);
@@ -174,7 +190,25 @@ export async function saveBillingProfile(input: SaveBillingProfileInput): Promis
       eventType: "billing_email_changed",
       metadata: { verificationReset: true },
     });
-  } else {
+  }
+  if (phoneChanged) {
+    const pendingPhone = await input.store.list<BillingPhoneVerificationRow>("billing_phone_verifications", {
+      org_id: input.orgId,
+      consumed_at: null,
+      invalidated_at: null,
+    });
+    for (const pendingRow of pendingPhone) {
+      await input.store.updateRows("billing_phone_verifications", { id: pendingRow.id }, { invalidated_at: nowIso });
+    }
+    await appendBillingProfileEvent({
+      store: input.store,
+      orgId: input.orgId,
+      actorUserId: input.userId ?? null,
+      eventType: "billing_phone_changed",
+      metadata: { verificationReset: true },
+    });
+  }
+  if (!emailChanged && !phoneChanged) {
     await appendBillingProfileEvent({
       store: input.store,
       orgId: input.orgId,
@@ -183,7 +217,7 @@ export async function saveBillingProfile(input: SaveBillingProfileInput): Promis
       metadata: { fields: ["profile"] },
     });
   }
-  return { profile: row, emailChanged, resetVerification: emailChanged || !existing };
+  return { profile: row, emailChanged, phoneChanged, resetVerification: emailChanged || phoneChanged || !existing };
 }
 
 export interface SendVerificationInput {
