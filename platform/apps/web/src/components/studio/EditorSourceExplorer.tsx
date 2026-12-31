@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { ComposerReview } from "./ComposerReview";
 import { AlertTriangle, ChevronDown, ChevronRight, FileCode2, Folder, Loader2, MessageSquare, RefreshCw, Search, ShieldAlert } from "lucide-react";
 
 interface SourceTreeNode {
@@ -154,10 +155,12 @@ export function EditorSourceExplorer({
   projectId,
   refreshKey = 0,
   onAskSelection,
+  onWorkspaceChanged,
 }: {
   projectId: string;
   refreshKey?: number;
   onAskSelection?: (prompt: string) => void;
+  onWorkspaceChanged?: () => void;
 }) {
   const [tree, setTree] = useState<SourceTreeResponse | null>(null);
   const [treeLoading, setTreeLoading] = useState(true);
@@ -167,6 +170,7 @@ export function EditorSourceExplorer({
   const [searchResult, setSearchResult] = useState<SourceSearchResponse | null>(null);
   const [file, setFile] = useState<SourceFileResponse | null>(null);
   const [fileLoading, setFileLoading] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [selection, setSelection] = useState<{ path: string; anchor: number; end: number } | null>(null);
 
   const loadTree = useCallback(async () => {
@@ -374,8 +378,24 @@ export function EditorSourceExplorer({
               {file.version !== null && <span className="badge">v{file.version}</span>}
               {file.changed && <span className="badge info">changed</span>}
               {file.redacted && <span className="badge warn" title={`Redacted: ${file.redactionKinds.join(", ")}`}>secrets redacted</span>}
+              {!file.redacted && !file.truncated && file.lines.length > 0 && file.content.length <= 7900 && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => {
+                  setSelection({ path: file.path, anchor: file.startLine, end: file.endLine }); setEditing(true);
+                }}>Edit file</button>
+              )}
             </div>
-            <div className="code-view" style={{ maxHeight: 320, overflow: "auto", padding: "8px 0", margin: 0, borderRadius: 0 }} role="region" aria-label={`Read-only source for ${file.path}`}>
+            {selectedRange && !file.redacted && <div onKeyDown={e => { if (e.key === "Escape") setEditing(false); }}>
+              <button type="button" className="btn btn-sm" onClick={() => setEditing(!editing)}>{editing ? "Close inline edit" : "Inline edit · Ctrl/⌘ K"}</button>
+              {editing && <ComposerReview key={`${file.path}:${selectedRange.start}:${selectedRange.end}:${refreshKey}`} projectId={projectId} disabled={fileLoading}
+                selection={{ file_path: file.path, line_start: selectedRange.start, line_end: selectedRange.end,
+                  current_content: file.lines.filter(l => l.number >= selectedRange.start && l.number <= selectedRange.end).map(l => l.text).join("\n") }}
+                onApplied={() => { setEditing(false); setSelection(null); onWorkspaceChanged?.(); }} />}
+            </div>}
+            <div onKeyDown={e => {
+              if (selectedRange && !file.redacted && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+                e.preventDefault(); e.stopPropagation(); setEditing(true);
+              }
+            }} className="code-view" style={{ maxHeight: 320, overflow: "auto", padding: "8px 0", margin: 0, borderRadius: 0 }} role="region" aria-label={`Read-only source for ${file.path}`}>
               {file.lines.map((line) => {
                 const inRange = selectedRange ? line.number >= selectedRange.start && line.number <= selectedRange.end : false;
                 return (

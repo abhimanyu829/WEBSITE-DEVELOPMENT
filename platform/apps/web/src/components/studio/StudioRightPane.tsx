@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Database, FileCode2, History, ImagePlus, Layers, ListChecks, Loader2, RefreshCw, RotateCcw, Trash2, XCircle } from "lucide-react";
 import { EditorSourceExplorer } from "./EditorSourceExplorer";
+import { UndoEdit } from "./UndoEdit";
 import { StudioHarnessPanel } from "./StudioHarnessPanel";
 
 export type StudioRightTab = "source" | "harness" | "history" | "tasks" | "assets" | "knowledge" | "database" | "files";
@@ -100,8 +101,8 @@ function badgeClass(status: string): string {
   return "";
 }
 
-function SourceTab({ projectId, refreshKey, onAskSelection }: { projectId: string; refreshKey: number; onAskSelection?: (prompt: string) => void }) {
-  return <EditorSourceExplorer projectId={projectId} refreshKey={refreshKey} {...(onAskSelection ? { onAskSelection } : {})} />;
+function SourceTab({ projectId, refreshKey, ...actions }: { projectId: string; refreshKey: number; onAskSelection?: (prompt: string) => void; onWorkspaceChanged?: () => void }) {
+  return <EditorSourceExplorer projectId={projectId} refreshKey={refreshKey} {...actions} />;
 }
 
 function HistoryTab({ projectId, refreshKey, onWorkspaceChanged }: { projectId: string; refreshKey: number; onWorkspaceChanged?: () => void }) {
@@ -221,6 +222,9 @@ function HistoryTab({ projectId, refreshKey, onWorkspaceChanged }: { projectId: 
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
                 <div style={{ minWidth: 0 }}>
                   <strong style={{ fontSize: 12 }}>{checkpoint.label}</strong>
+                  {typeof checkpoint.metadata?.beforeId === "string" && !checkpoint.metadata.undoneAt && (
+                    <UndoEdit projectId={projectId} checkpointId={checkpoint.id} refresh={() => { void load(); onWorkspaceChanged?.(); }} />
+                  )}
                   <div className="faint" style={{ fontSize: 10.5, marginTop: 2 }}>
                     {checkpoint.fileCount} files · {(checkpoint.totalBytes / 1024).toFixed(1)} KB · {checkpoint.contentHash.slice(0, 10)}
                   </div>
@@ -735,7 +739,13 @@ function DatabaseTab({ projectId, refreshKey }: { projectId: string; refreshKey:
         <form onSubmit={(event) => void createConnection(event)} style={{ display: "grid", gap: 5, marginTop: 8 }}>
           <input className="input" style={{ height: 28, fontSize: 11 }} placeholder="Connection name" value={name} onChange={(event) => setName(event.target.value)} required />
           <div style={{ display: "flex", gap: 5 }}>
-            <select className="select" style={{ height: 28, fontSize: 11, flex: 1 }} value={provider} onChange={(event) => setProvider(event.target.value)} aria-label="Database provider">
+            <select
+              className="select"
+              style={{ height: 32, padding: "0 28px 0 10px", fontSize: 12, lineHeight: "30px", flex: 1, minWidth: 120 }}
+              value={provider}
+              onChange={(event) => setProvider(event.target.value)}
+              aria-label="Database provider"
+            >
               <option value="postgresql">PostgreSQL</option>
               <option value="supabase">Supabase</option>
               <option value="mysql">MySQL</option>
@@ -802,7 +812,7 @@ export function StudioRightPane({
   onAskSelection?: (prompt: string) => void;
   onWorkspaceChanged?: () => void;
 }) {
-  if (tab === "source") return <SourceTab projectId={projectId} refreshKey={refreshKey} {...(onAskSelection ? { onAskSelection } : {})} />;
+  if (tab === "source") return <SourceTab projectId={projectId} refreshKey={refreshKey} {...(onWorkspaceChanged ? { onWorkspaceChanged } : {})} {...(onAskSelection ? { onAskSelection } : {})} />;
   if (tab === "harness") return <StudioHarnessPanel projectId={projectId} {...(onWorkspaceChanged ? { onWorkspaceChanged } : {})} />;
   if (tab === "history") return <HistoryTab projectId={projectId} refreshKey={refreshKey} {...(onWorkspaceChanged ? { onWorkspaceChanged } : {})} />;
   if (tab === "tasks") return <TasksTab projectId={projectId} refreshKey={refreshKey} />;

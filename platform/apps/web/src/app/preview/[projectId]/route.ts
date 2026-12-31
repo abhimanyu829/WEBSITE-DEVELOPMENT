@@ -33,11 +33,29 @@ export async function GET(request: Request, ctx: Ctx) {
     files: preview.files,
     assets: assetRows,
   });
-  return new Response(html, {
+  const inspector = url.searchParams.get("inspect") === "1" ? `<script>
+    (() => {
+      let hovered, outline;
+      const clear = () => { if (hovered) hovered.style.outline = outline; hovered = null; };
+      document.addEventListener('mouseover', e => {
+        clear(); const el = e.target.closest('button,a,h1,h2,h3,p,span');
+        if (!el || el.children.length) return;
+        hovered = el; outline = el.style.outline; el.style.outline = '2px solid #60a5fa';
+      }, true);
+      document.addEventListener('mouseout', clear, true);
+      document.addEventListener('click', e => {
+        e.preventDefault(); e.stopImmediatePropagation();
+        const el = e.target.closest('button,a,h1,h2,h3,p,span');
+        if (!el || el.children.length || el.textContent.length > 200) return;
+        parent.postMessage({type:'studio.pick', tag:el.localName, text:el.textContent, source_ref:el.getAttribute('data-studio-source')}, location.origin);
+      }, true);
+    })();
+  </script>` : "";
+  return new Response(html + inspector, {
     status: 200,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": previewCsp(),
+      "Content-Security-Policy": previewCsp([url.origin]),
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",

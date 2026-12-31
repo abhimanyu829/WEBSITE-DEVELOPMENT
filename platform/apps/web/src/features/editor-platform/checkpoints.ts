@@ -3,6 +3,7 @@ import { getStore, nowIso } from "@getlayers/db";
 import { isSensitivePath, redactSecrets } from "@getlayers/context-security";
 import { AppError, type AuthContext, validateProjectPath } from "@getlayers/shared";
 import { requireEditorProject } from "./access";
+import { getStudioEngineConfig, studioEngineRequest } from "@/features/studio/engine-client";
 
 export interface CheckpointFile {
   path: string;
@@ -319,4 +320,70 @@ export async function rollbackCheckpoint(auth: AuthContext, projectId: string, c
     metadata: { checkpointId: String(loaded.row.id), changedFiles: changed.map((c) => c.path), newCheckpointId: checkpoint.id },
   });
   return { restoredFrom: rowToView(loaded.row), changed, checkpoint };
+}
+
+export function captureEdit(auth: AuthContext, projectId: string, editId: string, beforeId?: string) {
+  return createCheckpoint({ auth, projectId, force: true, label: beforeId ? "After AI edit" : "Before AI edit",
+    metadata: { editId, beforeId: beforeId ?? null } });
+}
+
+// Reverse a single contiguous change only when its location is unambiguous.
+export function reverseEdit(before: string, after: string, current: string): string | null {
+  if (after === current) return before;
+  let start = 0, end = 0;
+  while (start < Math.min(before.length, after.length) && before[start] === after[start]) start++;
+  while (end < Math.min(before.length, after.length) - start && before.at(-1-end) === after.at(-1-end)) end++;
+  const changed = after.slice(start, after.length - end);
+  if (!changed) return null;
+  const pos = current.indexOf(changed);
+  if (pos < 0 || current.lastIndexOf(changed) !== pos) return null;
+  if (current[pos - 1] !== after[start - 1] || current[pos + changed.length] !== after[start + changed.length]) return null;
+  if (current.slice(0, pos) !== after.slice(0, start) && current.slice(pos + changed.length) !== after.slice(start + changed.length)) return null;
+  return current.slice(0, pos) + before.slice(start, before.length - end) + current.slice(pos + changed.length);
+}
+
+const undoing = new Set<string>();
+export async function undoEdit(auth: AuthContext, projectId: string, id: string) {
+  if (undoing.has(projectId)) throw new AppError("VALIDATION_ERROR", "Undo already running.", 409);
+  undoing.add(projectId);
+  try {
+    const post = await loadCheckpoint(auth, projectId, id);
+    const meta = rowToView(post.row).metadata;
+    if (post.row.user_id !== auth.userId || typeof meta.beforeId !== "string" || !meta.editId) throw new AppError("NOT_FOUND", "Edit unavailable.", 404);
+    if (meta.undoneAt) throw new AppError("VALIDATION_ERROR", "Already undone.", 409);
+    const pre = await loadCheckpoint(auth, projectId, meta.beforeId);
+    if (pre.row.user_id !== auth.userId || rowToView(pre.row).metadata.editId !== meta.editId) throw new AppError("NOT_FOUND", "Missing edit pair.", 404);
+    const store = getStore();
+    const current = snapshotFiles(await store.getProjectFiles(projectId));
+    const map = (files: CheckpointFile[]) => new Map(files.map(f => [f.path, f.content]));
+    const left = map(pre.files), right = map(post.files), live = map(current);
+    const operations: import("@getlayers/shared").AiOperation[] = [];
+    for (const path of new Set([...left.keys(), ...right.keys()])) {
+      const a = left.get(path), b = right.get(path), c = live.get(path);
+      if (a === b) continue;
+      const target = b === c ? a : a !== undefined && b !== undefined && c !== undefined ? reverseEdit(a,b,c) : null;
+      if (target === null || validateProjectPath(path) !== path || (target === undefined && path === "index.html")) {
+        throw new AppError("VALIDATION_ERROR", `Later changes conflict with ${path}. Review History before restoring.`, 409);
+      }
+      const summary = `Undo ${path}`;
+      operations.push(target === undefined ? { op: "delete_file", path, summary } :
+        { op: c === undefined ? "create_file" : "update_file", path, content: target, summary });
+    }
+    if (!operations.length) throw new AppError("VALIDATION_ERROR", "No changes to undo.", 409);
+    const guard = await createCheckpoint({ auth, projectId, label: "Before undo", force: true });
+    if (guard.contentHash !== contentHash(current)) throw new AppError("VALIDATION_ERROR", "Workspace changed. Retry.", 409);
+    await store.applyFileOperations({ projectId, orgId: auth.orgId, userId: auth.userId, promptMessageId: null, createdByAi: false, operations });
+    await store.updateRows("project_workspace_versions", { id, org_id: auth.orgId, project_id: projectId }, { metadata: { ...meta, undoneAt: nowIso() } });
+    const checkpoint = await createCheckpoint({ auth, projectId, label: "Undo AI edit", force: true, metadata: { undoOf: id } });
+    const synced = await syncHistory(auth, projectId);
+    return { checkpoint, synced, paths: operations.map(op => op.path) };
+  } finally { undoing.delete(projectId); }
+}
+
+export async function syncHistory(auth: AuthContext, projectId: string) {
+  if (!getStudioEngineConfig()) return true;
+  const rows = snapshotFiles(await getStore().getProjectFiles(projectId));
+  if (rows.some(f => redactSecrets(f.content).text !== f.content)) return false;
+  return studioEngineRequest(auth, { projectId, method: "POST", path: `/api/v1/workspace/${encodeURIComponent(projectId)}/sync`,
+    body: { files: Object.fromEntries(rows.map(f => [f.path, f.content])) } }).then(r => r.ok, () => false);
 }

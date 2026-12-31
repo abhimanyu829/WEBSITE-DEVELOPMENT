@@ -4,6 +4,7 @@ import { validateStaticArtifact } from "@getlayers/sandbox";
 import { AppError, templateCreateSchema, type TemplateRow } from "@getlayers/shared";
 import type { AuthContext } from "@getlayers/shared";
 import { extractZipTemplate, ingestGitHubRepo } from "./archive";
+import { indexTemplateInStudioEngine } from "@/features/studio/engine-client";
 
 /**
  * Ingests a template from raw HTML, a ZIP archive or a public GitHub repo,
@@ -56,6 +57,7 @@ export async function createVerifiedTemplate(input: z.input<typeof templateCreat
     },
     auth.userId,
   );
+  await indexTemplateInStudioEngine({ templateId: template.id, version: template.version ?? 1, files: [{ path: "index.html", content: sourceHtml }, ...extraFiles] }).catch(() => false);
   if (parsed.is_published) {
     await store.writeAudit({
       org_id: null,
@@ -80,6 +82,9 @@ export async function reverifyTemplate(templateId: string, auth: AuthContext): P
     build_log: build.log,
     ...(build.ok ? {} : { is_published: false }),
   });
+  if (build.ok) {
+    await indexTemplateInStudioEngine({ templateId: updated.id, version: updated.version ?? 1, files: files.map((f) => ({ path: f.path, content: f.content })) }).catch(() => false);
+  }
   await store.writeAudit({
     org_id: null,
     actor_user_id: auth.userId,

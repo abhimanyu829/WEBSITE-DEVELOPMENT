@@ -20,26 +20,29 @@ export async function GET(_request: Request, ctx: Ctx) {
     const { id } = await ctx.params;
     const store = getStore();
     const project = await store.getProjectForOrg(id, auth.orgId);
-    const [files, deployments, models, entitlements, flags, customModels] = await Promise.all([
+    const [files, deployments, models, entitlements, flags, customModels, session] = await Promise.all([
       store.getProjectFiles(project.id),
       store.listDeployments(project.id),
       store.availableModelsForPlan(auth.plan),
       store.getEntitlements(auth.orgId),
       store.listFeatureFlags(),
       listCustomStudioModels({ orgId: auth.orgId, plan: auth.plan }).catch(() => []),
+      store.getOrCreateChatSession(project.id, auth.orgId, auth.userId),
     ]);
-    const session = await store.getOrCreateChatSession(project.id, auth.orgId, auth.userId);
-    const messages = await store.getChatMessages(session.id, 80);
-    const workspace = await getWorkspaceHealth({ projectId: project.id, orgId: auth.orgId, provisionIfMissing: false }).catch(() => ({
-      sandbox: "failed" as const,
-      preview: "failed" as const,
-      bindingId: null,
-      providerKey: null,
-      lastHealthCheckAt: null,
-      expiresAt: null,
-      errorCode: "SANDBOX_UNAVAILABLE",
-      retryable: true,
-    }));
+    const hasIndex = files.some((f) => f.path === "index.html");
+    const [messages, workspace] = await Promise.all([
+      store.getChatMessages(session.id, 80),
+      getWorkspaceHealth({ projectId: project.id, orgId: auth.orgId, provisionIfMissing: false, hasIndex }).catch(() => ({
+        sandbox: "failed" as const,
+        preview: "failed" as const,
+        bindingId: null,
+        providerKey: null,
+        lastHealthCheckAt: null,
+        expiresAt: null,
+        errorCode: "SANDBOX_UNAVAILABLE",
+        retryable: true,
+      })),
+    ]);
     return jsonOk({
       project,
       // Raw source is never returned by GET APIs; only path/version/size metadata.

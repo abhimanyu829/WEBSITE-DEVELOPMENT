@@ -5,6 +5,7 @@ import {
   previewCsp,
   previewErrorPage,
   resolvePreviewPagePath,
+  rewriteModuleSpecifiers,
   rewritePreviewHtml,
   type PreviewAssetRow,
 } from "@/lib/preview-render";
@@ -65,6 +66,7 @@ export async function GET(request: Request, ctx: Ctx) {
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
       "X-Robots-Tag": "noindex",
+      "Access-Control-Allow-Origin": "*",
     };
     if (mime === "image/svg+xml") headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
     return new Response(new Uint8Array(buffer), { status: 200, headers });
@@ -74,16 +76,29 @@ export async function GET(request: Request, ctx: Ctx) {
   const directFile = files.find((file) => file.path === assetPath);
   if (directFile && !/\.html?$/i.test(directFile.path)) {
     const mime = mimeTypeForPreviewPath(directFile.path);
+    const isJsModule = /\.m?js$/i.test(directFile.path);
+    const body = isJsModule
+      ? rewriteModuleSpecifiers(
+          directFile.content,
+          directFile.path,
+          projectId,
+          { org: orgId ?? "", exp: exp ?? "", token: token ?? "", uid: uid ?? null },
+          files,
+        )
+      : directFile.content;
     const headers: Record<string, string> = {
       "Content-Type": mime,
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
       "X-Robots-Tag": "noindex",
+      "Access-Control-Allow-Origin": "*",
     };
     if (mime === "image/svg+xml") headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
-    if (mime.startsWith("text/") || mime === "application/json") headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
-    return new Response(directFile.content, { status: 200, headers });
+    if ((mime.startsWith("text/") && !isJsModule && !mime.startsWith("text/css")) || mime === "application/json") {
+      headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+    }
+    return new Response(body, { status: 200, headers });
   }
 
   // Signed sub-page route (e.g. /preview/:id/about or /preview/:id/about.html).
@@ -102,7 +117,7 @@ export async function GET(request: Request, ctx: Ctx) {
     status: 200,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": previewCsp(),
+      "Content-Security-Policy": previewCsp([url.origin]),
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",

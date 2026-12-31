@@ -1,4 +1,4 @@
-﻿import { validateProjectPath } from "@getlayers/shared";
+import { validateProjectPath } from "@getlayers/shared";
 import { isSensitivePath } from "@getlayers/context-security";
 
 export interface PreviewAssetRow {
@@ -23,14 +23,15 @@ export function escapePreviewHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
-export function previewCsp(): string {
+export function previewCsp(allowedScriptOrigins: string[] = []): string {
+  const scriptOrigins = ["'unsafe-inline'", "'self'", ...allowedScriptOrigins.filter((origin) => /^https?:\/\/[^;\s]+$/i.test(origin))];
   return [
     "sandbox allow-scripts allow-forms allow-popups allow-modals",
     "default-src 'none'",
     "img-src data: blob: 'self' https: http:",
     "media-src data: blob: 'self' https: http:",
     "style-src 'unsafe-inline' 'self' data: https: http:",
-    "script-src 'unsafe-inline'",
+    `script-src ${scriptOrigins.join(" ")}`,
     "font-src data: 'self' https: http:",
     "connect-src 'none'",
     "form-action 'none'",
@@ -91,9 +92,61 @@ export function mimeTypeForPreviewPath(path: string): string {
   return mimeForPath(path);
 }
 
-export function inlineLinkedAssets(htmlInput: string, files: Array<{ path: string; content: string }>): string {
+const TRANSPARENT_IMAGE_DATA_URI = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>', "utf8").toString("base64")}`;
+
+function resolveRelativeModulePath(modulePath: string, specifier: string): string | null {
+  if (!specifier.startsWith(".")) return null;
+  const clean = normalizeRef(specifier.split(/[?#]/)[0] ?? "");
+  const baseParts = modulePath.replace(/\\/g, "/").split("/").slice(0, -1);
+  const parts = [...baseParts, ...clean.split("/")];
+  const resolved: string[] = [];
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (resolved.length === 0) return null;
+      resolved.pop();
+      continue;
+    }
+    resolved.push(part);
+  }
+  return resolved.join("/");
+}
+
+export function rewriteModuleSpecifiers(
+  js: string,
+  modulePath: string,
+  projectId: string,
+  params: PreviewSignedParams,
+  files: Array<{ path: string; content: string }>,
+): string {
+  const known = new Set(files.map((file) => file.path.replace(/\\/g, "/")));
+  const cache = new Map<string, string>();
+  const toSignedUrl = (specifier: string): string | null => {
+    const resolved = resolveRelativeModulePath(modulePath, specifier);
+    if (!resolved || !known.has(resolved) || isSensitivePath(resolved)) return null;
+    const cached = cache.get(resolved);
+    if (cached) return cached;
+    const url = previewAssetUrl(projectId, resolved, params);
+    cache.set(resolved, url);
+    return url;
+  };
+  return js
+    .replace(/\b(from|import)\s*(["'`])(\.\.?\/[^"'`]+)\2/g, (match, keyword: string, quote: string, specifier: string) => {
+      const url = toSignedUrl(specifier);
+      return url ? `${keyword} ${quote}${url}${quote}` : match;
+    })
+    .replace(/\bimport\s*\(\s*(["'`])(\.\.?\/[^"'`]+)\1\s*\)/g, (match, quote: string, specifier: string) => {
+      const url = toSignedUrl(specifier);
+      return url ? `import(${quote}${url}${quote})` : match;
+    });
+}
+
+export function inlineLinkedAssets(
+  htmlInput: string,
+  files: Array<{ path: string; content: string }>,
+  rewriteModuleScript?: (path: string, content: string) => string,
+): string {
   let html = htmlInput;
-  const byPath = new Map(files.map((file) => [file.path.replace(/\\/g, "/"), file]));
   for (const file of files) {
     const path = file.path.replace(/\\/g, "/");
     if (/\.css$/i.test(path)) {
@@ -107,11 +160,11 @@ export function inlineLinkedAssets(htmlInput: string, files: Array<{ path: strin
       html = html.replace(re, (_match, before: string, after: string) => {
         const attrs = `${before} ${after}`;
         const isModule = /\btype=["']module["']/i.test(attrs);
-        return `<script${isModule ? ' type="module"' : ""} data-source="${escapePreviewHtml(path)}">${file.content.replace(/<\/script/gi, "<\\/script")}</script>`;
+        const rewritten = rewriteModuleScript ? rewriteModuleScript(path, file.content) : file.content;
+        return `<script${isModule ? ' type="module"' : ""} data-source="${escapePreviewHtml(path)}">${rewritten.replace(/<\/script/gi, "<\\/script")}</script>`;
       });
     }
   }
-  void byPath;
   return html;
 }
 
@@ -127,7 +180,7 @@ export function rewritePreviewHtml(input: {
   files: Array<{ path: string; content: string }>;
   assets: PreviewAssetRow[];
 }): string {
-  let html = inlineLinkedAssets(input.html, input.files);
+  const fileByPath = new Map(input.files.map((file) => [file.path.replace(/\\/g, "/"), file]));
   const assetMap = new Map<string, { mime: string; dataUri: string }>();
   for (const asset of input.assets) {
     if (!asset.path || !asset.content_base64) continue;
@@ -140,41 +193,106 @@ export function rewritePreviewHtml(input: {
   }
   // Also support SVG and binary assets (stored as data URIs) kept as project files.
   for (const file of input.files) {
-    if (/\.svg$/i.test(file.path)) {
-      const clean = file.path.replace(/\\/g, "/");
+    const clean = file.path.replace(/\\/g, "/");
+    if (/\.svg$/i.test(clean)) {
       const dataUri = file.content.startsWith("data:") ? file.content : `data:image/svg+xml;base64,${Buffer.from(file.content, "utf8").toString("base64")}`;
       const entry = { mime: "image/svg+xml", dataUri };
       assetMap.set(clean, entry);
       if (clean.startsWith("public/")) assetMap.set(clean.slice("public/".length), entry);
-    } else if (file.content.startsWith("data:") && /\.(png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|ogg)$/i.test(file.path)) {
-      const clean = file.path.replace(/\\/g, "/");
+    } else if (file.content.startsWith("data:") && /\.(png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|ogg)$/i.test(clean)) {
       const mimeMatch = /^data:([^;,]+)/i.exec(file.content);
       const entry = { mime: mimeMatch?.[1] ?? mimeForPath(clean), dataUri: file.content };
       assetMap.set(clean, entry);
       if (clean.startsWith("public/")) assetMap.set(clean.slice("public/".length), entry);
     }
   }
+  let html = inlineLinkedAssets(input.html, input.files, (modulePath, moduleContent) =>
+    rewriteModuleSpecifiers(moduleContent, modulePath, input.projectId, input.params, input.files),
+  );
+  // Inline module scripts now import signed project-scoped URLs; remove stale modulepreload
+  // hints so the browser never requests unsigned /preview/assets paths.
+  html = html.replace(/<link\b[^>]*\brel=["']modulepreload["'][^>]*>/gi, "");
+  const isLocalReference = (raw: string): boolean => {
+    const trimmed = raw.trim();
+    return Boolean(trimmed) && !/^(?:data:|https?:|blob:|mailto:|tel:|javascript:|#)/i.test(trimmed);
+  };
   const lookupAsset = (raw: string) => {
-    if (/^(?:data:|https?:|blob:|mailto:|tel:|javascript:|#)/i.test(raw.trim())) return null;
+    if (!isLocalReference(raw)) return null;
     const normalized = normalizeRef(raw.split(/[?#]/)[0] ?? "");
     return assetMap.get(normalized) ?? null;
   };
-  // url(...) in inline style / style blocks (fonts/background images).
+  const isMissingLocalAsset = (raw: string): boolean => {
+    if (!isLocalReference(raw)) return false;
+    const normalized = normalizeRef(raw.split(/[?#]/)[0] ?? "");
+    if (!normalized) return false;
+    return !assetMap.has(normalized) && !fileByPath.has(normalized);
+  };
+  const missingAssetFallback = (raw: string, preferImage: boolean): string | null => {
+    const clean = normalizeRef(raw.split(/[?#]/)[0] ?? "");
+    if (!clean) return null;
+    if (/\.(?:png|jpe?g|gif|webp|avif|svg|ico)$/i.test(clean)) return TRANSPARENT_IMAGE_DATA_URI;
+    if (/\.(?:woff2?|ttf|otf|eot)$/i.test(clean)) return "data:,";
+    if (preferImage) return TRANSPARENT_IMAGE_DATA_URI;
+    return "data:,";
+  };
+  // Remove @font-face blocks that point at local font files absent from the project, then
+  // replace remaining local CSS url(...) assets with inline data/placeholder URIs.
+  html = html.replace(/@font-face\s*\{[^}]*\}/gi, (block) => {
+    const refs = [...block.matchAll(/url\((['"]?)([^'")]+)\1\)/gi)].map((match) => match[2] ?? "");
+    return refs.some((ref) => isMissingLocalAsset(ref)) ? "" : block;
+  });
   html = html.replace(/url\((['"]?)([^'")]+)\1\)/gi, (match, _quote: string, ref: string) => {
     const found = lookupAsset(ref);
-    return found ? `url("${found.dataUri}")` : match;
+    if (found) return `url("${found.dataUri}")`;
+    if (isMissingLocalAsset(ref)) {
+      const fallback = missingAssetFallback(ref, true);
+      return fallback ? `url("${fallback}")` : "none";
+    }
+    return match;
+  });
+  // srcset="..." entries (responsive images) need the same inline/placeholder treatment as src.
+  html = html.replace(/\bsrcset=(["'])([^"']+)\1/gi, (match, quote: string, value: string) => {
+    let changed = false;
+    const rewritten = value
+      .split(",")
+      .map((candidate) => {
+        const trimmed = candidate.trim();
+        if (!trimmed) return candidate;
+        const [rawUrl, ...descriptor] = trimmed.split(/\s+/);
+        if (!rawUrl || !isLocalReference(rawUrl)) return candidate;
+        const cleanPath = normalizeRef(rawUrl.split(/[?#]/)[0] ?? "");
+        const asset = assetMap.get(cleanPath);
+        const replacement = asset?.dataUri ?? (isMissingLocalAsset(rawUrl) ? missingAssetFallback(rawUrl, true) : null);
+        if (!replacement) return candidate;
+        changed = true;
+        return [replacement, ...descriptor].join(" ");
+      })
+      .join(", ");
+    return changed ? `srcset=${quote}${rewritten}${quote}` : match;
   });
   // src="..." and href="..." for assets; page links get signed subpage URLs.
   html = html.replace(/\b(src|href)=(["'])([^"']+)\2/gi, (match, attr: string, quote: string, raw: string) => {
     const value = raw.trim();
-    if (!value || value.startsWith("#") || /^(?:data:|blob:|https?:|mailto:|tel:)/i.test(value)) return match;
+    if (!value || !isLocalReference(value)) return match;
     const cleanPath = normalizeRef(value.split(/[?#]/)[0] ?? "");
     if (!cleanPath) return match;
     const asset = assetMap.get(cleanPath);
     if (asset) return `${attr}=${quote}${asset.dataUri}${quote}`;
     const lowerAttr = attr.toLowerCase();
-    if (lowerAttr === "href" && !/\.(?:css|js|mjs|json|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|otf)$/i.test(cleanPath)) {
-      const file = input.files.find((entry) => entry.path === cleanPath || entry.path === `${cleanPath}.html` || entry.path === `${cleanPath}/index.html`);
+    const isAssetLike = /\.(?:css|js|mjs|json|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|ogg)$/i.test(cleanPath);
+    if (isAssetLike && !fileByPath.has(cleanPath)) {
+      if (lowerAttr === "src") {
+        if (/\.(?:js|mjs)$/i.test(cleanPath)) return `${attr}=${quote}data:text/javascript,${quote}`;
+        const fallback = missingAssetFallback(cleanPath, true);
+        return fallback ? `${attr}=${quote}${fallback}${quote}` : `${attr}=${quote}data:,${quote}`;
+      }
+      if (lowerAttr === "href") {
+        const fallback = missingAssetFallback(cleanPath, false);
+        return fallback ? `${attr}=${quote}${fallback}${quote}` : `${attr}=${quote}data:,${quote}`;
+      }
+    }
+    if (lowerAttr === "href" && !isAssetLike) {
+      const file = fileByPath.get(cleanPath) ?? fileByPath.get(`${cleanPath}.html`) ?? fileByPath.get(`${cleanPath}/index.html`);
       if (file) {
         const pagePath = file.path.endsWith("/index.html") ? `${cleanPath}/` : file.path;
         return `${attr}=${quote}${previewPageUrl(input.projectId, pagePath, input.params)}${quote}`;

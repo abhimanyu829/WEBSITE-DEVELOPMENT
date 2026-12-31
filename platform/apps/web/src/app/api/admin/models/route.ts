@@ -2,6 +2,7 @@ import { getStore } from "@getlayers/db";
 import { modelConfigCreateSchema } from "@getlayers/shared";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
+import { syncStudioEngineModel } from "@/features/studio/engine-client";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,7 @@ export async function POST(request: Request) {
       is_default: input.is_default ?? false,
       created_by: auth.userId,
     });
+    await syncStudioEngineModel(model).catch(() => false);
     await store.writeAudit({
       org_id: null,
       actor_user_id: auth.userId,

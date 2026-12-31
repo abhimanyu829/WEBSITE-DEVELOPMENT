@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, Loader2, ShieldCheck, Sparkles } from "lucide-react";
-import { PLAN_LIST, formatInr, type BillingOption, type PlanId } from "@getlayers/shared";
+import { PLAN_LIST, formatInr, type BillingOption, type PlanDefinition, type PlanId } from "@getlayers/shared";
 
 declare global {
   interface Window {
@@ -36,8 +36,9 @@ function loadRazorpayScript(): Promise<boolean> {
   });
 }
 
-export function PricingTable({ currentPlan = "free", compact = false }: { currentPlan?: string; compact?: boolean }) {
+export function PricingTable({ currentPlan = "free", compact = false, plans }: { currentPlan?: string; compact?: boolean; plans?: PlanDefinition[] }) {
   const router = useRouter();
+  const planList = plans && plans.length > 0 ? plans : PLAN_LIST;
   const [choices, setChoices] = useState<Record<PlanId, OptionId>>({ free: "monthly", pro: "monthly", enterprise: "lifetime" });
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -187,7 +188,7 @@ export function PricingTable({ currentPlan = "free", compact = false }: { curren
       )}
 
       <div className="pricing-grid">
-        {PLAN_LIST.map((plan) => {
+        {planList.map((plan) => {
           const options = plan.billingOptions;
           const chosenId = choices[plan.id];
           const chosen = options.find((option) => option.id === chosenId) ?? options[0];

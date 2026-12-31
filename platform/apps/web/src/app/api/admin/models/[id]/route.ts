@@ -2,6 +2,7 @@ import { getStore } from "@getlayers/db";
 import { modelConfigUpdateSchema, type AiModelConfigRow } from "@getlayers/shared";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
+import { syncStudioEngineModel } from "@/features/studio/engine-client";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +16,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
     const store = getStore();
     const patch: Partial<AiModelConfigRow> = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined));
     const model = await store.updateModelConfig(id, patch);
+    await syncStudioEngineModel(model).catch(() => false);
     await store.writeAudit({
       org_id: null,
       actor_user_id: auth.userId,

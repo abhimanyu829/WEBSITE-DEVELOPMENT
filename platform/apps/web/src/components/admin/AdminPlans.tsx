@@ -111,17 +111,24 @@ export function AdminPlans({
           <table className="data-table" style={{ minWidth: 780 }}>
             <thead><tr><th>Plan</th><th>Version</th><th>Name</th><th>Price</th><th>Interval</th><th>Active</th><th>Limits</th></tr></thead>
             <tbody>
-              {plans.map((plan) => (
-                <tr key={String(plan.id)}>
-                  <td className="mono">{text(plan.plan_key)}</td>
-                  <td>v{text(plan.version)}</td>
-                  <td>{text(plan.name)}</td>
-                  <td>Rs {Number(plan.price_inr ?? 0).toLocaleString("en-IN")}</td>
-                  <td>{text(plan.billing_interval)}</td>
-                  <td><span className={`badge ${plan.active ? "success" : ""}`}>{plan.active ? "Active" : "Archived"}</span></td>
-                  <td className="mono" style={{ fontSize: 11 }}>{JSON.stringify(plan.limits ?? {})}</td>
-                </tr>
-              ))}
+              {plans.map((entry) => {
+                const plan =
+                  entry.current && typeof entry.current === "object"
+                    ? (entry.current as Record<string, unknown>)
+                    : entry;
+                const rowKey = String(plan.id ?? entry.planKey ?? Math.random());
+                return (
+                  <tr key={rowKey}>
+                    <td className="mono">{text(plan.plan_key ?? entry.planKey)}</td>
+                    <td>v{text(plan.version, "1")}</td>
+                    <td>{text(plan.name)}</td>
+                    <td>Rs {Number(plan.price_inr ?? 0).toLocaleString("en-IN")}</td>
+                    <td>{text(plan.billing_interval)}</td>
+                    <td><span className={`badge ${plan.active !== false ? "success" : ""}`}>{plan.active !== false ? "Active" : "Archived"}</span></td>
+                    <td className="mono" style={{ fontSize: 11 }}>{JSON.stringify(plan.limits ?? {})}</td>
+                  </tr>
+                );
+              })}
               {plans.length === 0 && <tr><td colSpan={7} className="muted">No plan versions yet.</td></tr>}
             </tbody>
           </table>

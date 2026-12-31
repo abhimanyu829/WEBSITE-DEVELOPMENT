@@ -17,7 +17,9 @@ import {
   Info,
   Link2,
   Loader2,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   Monitor,
   Rocket,
   RotateCw,
@@ -34,6 +36,10 @@ import type { ChangedFileLike, EntitlementRow } from "@getlayers/shared";
 import { CopyButton } from "@/components/CopyButton";
 import { LogoMark } from "@/components/Logo";
 import { StudioRightPane, type StudioRightTab } from "@/components/studio/StudioRightPane";
+import { ComposerReview } from "./ComposerReview";
+import { SmartComposerPanel } from "./SmartComposerPanel";
+import { ImageAnalyzerPanel } from "./ImageAnalyzerPanel";
+import { UndoEdit } from "./UndoEdit";
 
 interface StudioFile {
   path: string;
@@ -116,7 +122,18 @@ interface EditStreamResult {
   userMessage?: StudioMessage;
   assistantMessage?: StudioMessage;
   idempotent?: boolean;
-  agent?: { recovered?: boolean; stages?: Array<{ stage: string; status: string }>; verification?: Record<string, unknown>; status?: string } | null;
+  agent?: {
+    recovered?: boolean;
+    stages?: Array<{ stage: string; status: string; detail?: string }>;
+    verification?: Record<string, unknown>;
+    status?: string;
+    mode?: string;
+    modeLabel?: string;
+    modeConfidence?: number | null;
+    editsRemaining?: number | null;
+    quotaCharged?: boolean;
+    readOnly?: boolean;
+  } | null;
 }
 
 interface EditStreamError {
@@ -131,11 +148,27 @@ function friendlyEditError(message: string): string {
   return message || "The edit could not be completed.";
 }
 
-function agentMeta(message: StudioMessage): { stages?: Array<{ stage: string; status: string; detail?: string }>; verification?: Record<string, unknown>; recovered?: boolean; friendly?: boolean } | null {
+function agentMeta(message: StudioMessage): {
+  stages?: Array<{ stage: string; status: string; detail?: string; at?: string }>;
+  verification?: Record<string, unknown>;
+  recovered?: boolean;
+  friendly?: boolean;
+  mode?: string;
+  modeLabel?: string;
+  modeConfidence?: number | null;
+} | null {
   if (!message.tool_calls?.length) return null;
   for (const call of message.tool_calls) {
-    if (call && typeof call === "object" && (Array.isArray(call.stages) || call.verification || call.friendly || call.recovered)) {
-      return call as { stages?: Array<{ stage: string; status: string; detail?: string }>; verification?: Record<string, unknown>; recovered?: boolean; friendly?: boolean };
+    if (call && typeof call === "object" && (Array.isArray(call.stages) || call.verification || call.friendly || call.recovered || typeof call.mode === "string")) {
+      return call as {
+        stages?: Array<{ stage: string; status: string; detail?: string; at?: string }>;
+        verification?: Record<string, unknown>;
+        recovered?: boolean;
+        friendly?: boolean;
+        mode?: string;
+        modeLabel?: string;
+        modeConfidence?: number | null;
+      };
     }
   }
   return null;
@@ -168,6 +201,32 @@ function verificationFlags(verification: Record<string, unknown> | undefined): {
   return { build: boolOr(verification.build), preview: boolOr(verification.preview), tests: boolOr(verification.tests) };
 }
 
+function stageLabel(stage: string): string {
+  switch (stage) {
+    case "routing":
+      return "Mode routing";
+    case "context":
+    case "reading":
+      return "Reading source";
+    case "planning":
+      return "Planning";
+    case "editing":
+      return "Editing";
+    case "building":
+      return "Building";
+    case "verifying":
+      return "Verifying";
+    case "retrying":
+      return "Retrying";
+    case "commit":
+      return "Committing";
+    case "completed":
+      return "Done";
+    default:
+      return stage;
+  }
+}
+
 interface FileVersion {
   id: string;
   path: string;
@@ -181,6 +240,17 @@ interface FileVersion {
 type Device = "desktop" | "tablet" | "mobile";
 type MobileTab = "chat" | "preview" | "code";
 type Banner = { tone: "info" | "success" | "error" | "warn"; text: string } | null;
+type StudioMode = "auto" | "chat" | "explain" | "review" | "build" | "debug" | "test" | "terminal";
+const STUDIO_MODES: Array<[StudioMode, string]> = [
+  ["auto", "Auto mode"],
+  ["chat", "Chat"],
+  ["explain", "Explain"],
+  ["review", "Review"],
+  ["build", "Build"],
+  ["debug", "Debug"],
+  ["test", "Test"],
+  ["terminal", "Terminal"],
+];
 
 function newKey(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
@@ -205,6 +275,38 @@ function messageChanges(message: StudioMessage): { path: string; summary: string
 
 export function StudioWorkspace({ projectId }: { projectId: string }) {
   const router = useRouter();
+  const [chatPaneWidth, setChatPaneWidth] = useState(340);
+  const [codePaneWidth, setCodePaneWidth] = useState(300);
+  const [resizingPane, setResizingPane] = useState<"chat" | "code" | null>(null);
+  const [maximizedPane, setMaximizedPane] = useState<"chat" | "preview" | "code" | null>(null);
+  const [composerOpen, setComposerOpen] = useState(true);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+
+  const startPaneResize = (pane: "chat" | "code") => (event: React.PointerEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    setResizingPane(pane);
+    const startX = event.clientX;
+    const startChat = chatPaneWidth;
+    const startCode = codePaneWidth;
+    const handleMove = (moveEvent: PointerEvent) => {
+      const dx = moveEvent.clientX - startX;
+      const total = gridRef.current?.getBoundingClientRect().width ?? window.innerWidth;
+      if (pane === "chat") {
+        const maxChat = Math.max(260, Math.min(580, total - startCode - 300));
+        setChatPaneWidth(Math.max(260, Math.min(maxChat, Math.round(startChat + dx))));
+      } else {
+        const maxCode = Math.max(240, Math.min(540, total - startChat - 300));
+        setCodePaneWidth(Math.max(240, Math.min(maxCode, Math.round(startCode - dx))));
+      }
+    };
+    const handleUp = () => {
+      setResizingPane(null);
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+    };
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+  };
   const [payload, setPayload] = useState<EditorPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -228,6 +330,21 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [device, setDevice] = useState<Device>("desktop");
   const [previewKey, setPreviewKey] = useState(0);
+  const previewFrame = useRef<HTMLIFrameElement>(null);
+  const [inspect, setInspect] = useState(false);
+  const [element, setElement] = useState<{tag: string; text: string; source_ref?: string} | null>(null);
+  useEffect(() => {
+    if (!inspect) return;
+    function pick(e: MessageEvent) {
+      if (!previewFrame.current || e.source !== previewFrame.current.contentWindow || e.origin !== "null") return;
+      const d = e.data;
+      if (d?.type === "studio.pick" && typeof d.tag === "string" && /^(button|a|h[123]|p|span)$/.test(d.tag) && typeof d.text === "string" && d.text.trim() && d.text.length <= 200) {
+        setElement({ tag: d.tag, text: d.text, ...(typeof d.source_ref === "string" && d.source_ref.length <= 420 ? { source_ref: d.source_ref } : {}) });
+      }
+    }
+    window.addEventListener("message", pick);
+    return () => window.removeEventListener("message", pick);
+  }, [inspect]);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [mobileTab, setMobileTab] = useState<MobileTab>("preview");
   const [publishOpen, setPublishOpen] = useState(false);
@@ -245,6 +362,8 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
   const [liveStage, setLiveStage] = useState<string | null>(null);
   const [liveRequirementText, setLiveRequirementText] = useState<string | null>(null);
+  const [mode, setMode] = useState<StudioMode>("auto");
+  const [liveMode, setLiveMode] = useState<string | null>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -302,6 +421,24 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
   useEffect(() => {
     void loadProject();
   }, [loadProject]);
+
+  // Persist the user's Studio mode per project without altering the existing layout.
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(`studio.mode.${projectId}`) as StudioMode | null;
+      if (saved && STUDIO_MODES.some(([value]) => value === saved)) setMode(saved);
+    } catch {
+      // localStorage can be unavailable in hardened browser contexts.
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(`studio.mode.${projectId}`, mode);
+    } catch {
+      // Persistence is best-effort; the selected mode still applies for this session.
+    }
+  }, [mode, projectId]);
 
   // Load a signed opaque-origin preview without exposing raw source in API payloads.
   useEffect(() => {
@@ -384,6 +521,11 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
   async function cancelActiveEdit() {
     if (!activeEditKey) return;
     try {
+      await fetch(`/api/studio/chat/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId, taskId: activeEditKey }),
+      }).catch(() => undefined);
       const response = await fetch(`/api/editor/projects/${projectId}/runs/cancel`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -414,6 +556,7 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
     setLastFailedPrompt(null);
     setActiveEditKey(editKey);
     setLiveStage("Queued");
+    setLiveMode(null);
     setLiveRequirementText(null);
     const tempId = `temp-user-${Date.now()}`;
     const tempAssistantId = `temp-assistant-${Date.now()}`;
@@ -424,11 +567,20 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
     ]);
     if (!override) setInput("");
     try {
-      const response = await fetch(`/api/editor/projects/${projectId}/edit/stream`, {
+      const openStream = (cursor?: string) => fetch(`/api/studio/chat`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, ...(selectedModelId ? { modelConfigId: selectedModelId } : {}), idempotencyKey: editKey }),
+        headers: { "Content-Type": "application/json", ...(cursor ? { "Last-Event-ID": cursor } : {}) },
+        body: JSON.stringify({
+          projectId,
+          prompt,
+          mode,
+          ...(mode !== "auto" ? { lockedMode: mode } : {}),
+          ...(selectedModelId ? { modelConfigId: selectedModelId } : {}),
+          idempotencyKey: editKey,
+          structuredEvents: true,
+        }),
       });
+      const response = await openStream();
       if (response.status === 401) {
         router.push(`/sign-in?redirect_url=${encodeURIComponent(`/studio/${projectId}`)}`);
         return;
@@ -443,12 +595,14 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
         await loadProject();
         return;
       }
-      const reader = response.body?.getReader();
+      let reader = response.body?.getReader();
+      let cursor = "", reconnects = 0, ended = false;
       if (!reader) throw new Error("Streaming response body is unavailable.");
       const decoder = new TextDecoder();
       let buffer = "";
       const results: EditStreamResult[] = [];
       const errors: EditStreamError[] = [];
+      let streamedText = "";
       const handleEvent = (rawEvent: string) => {
         const lines = rawEvent.split(/\r?\n/);
         let eventName = "message";
@@ -463,6 +617,14 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
           parsed = JSON.parse(dataLines.join("\n"));
         } catch {
           return;
+        }
+        if (eventName.startsWith("task.") && parsed && typeof parsed === "object") {
+          const envelope = parsed as { id?: string; source?: string; type?: string; data?: unknown };
+          if (envelope.type !== eventName || typeof envelope.source !== "string") return;
+          cursor = envelope.id ?? "";
+          ended = envelope.source === "done";
+          eventName = envelope.source;
+          parsed = envelope.data;
         }
         if (eventName === "status" && parsed && typeof parsed === "object") {
           const status = parsed as { label?: unknown; stages?: unknown; requirements?: unknown };
@@ -482,7 +644,50 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
               setLiveRequirementText(`Requirements: ${Number(req.passed ?? 0)}/${total} verified${Number(req.failed ?? 0) ? `, ${Number(req.failed)} failed` : ""}${Number(req.notVerified ?? 0) ? `, ${Number(req.notVerified)} not verified` : ""}`);
             }
           }
-          setMessages((prev) => prev.map((message) => message.id === tempAssistantId ? { ...message, content: typeof status.label === "string" ? `Working: ${status.label}...` : message.content } : message));
+          if (!streamedText) setMessages((prev) => prev.map((message) => message.id === tempAssistantId ? { ...message, content: typeof status.label === "string" ? `Working: ${status.label}...` : message.content } : message));
+        } else if (eventName === "mode_classified" && parsed && typeof parsed === "object") {
+          const info = parsed as { mode?: unknown; confidence?: unknown; clarification_needed?: unknown };
+          if (typeof info.mode === "string") {
+            setLiveMode(info.mode);
+            setLiveStage(`${info.mode.charAt(0).toUpperCase()}${info.mode.slice(1)} mode selected`);
+          }
+          if (info.clarification_needed === true) setLiveRequirementText("Clarification requested before editing.");
+        } else if (eventName === "stage_progress" && parsed && typeof parsed === "object") {
+          const stage = parsed as { stage?: unknown; status?: unknown; detail?: unknown };
+          if (typeof stage.stage === "string") {
+            const label = stageLabel(stage.stage);
+            const detail = typeof stage.detail === "string" && stage.detail ? ` - ${stage.detail.slice(0, 120)}` : "";
+            setLiveStage(`${label}${stage.status === "completed" ? " complete" : stage.status === "failed" ? " failed" : "..."}${detail}`);
+            if (!streamedText) setMessages((prev) => prev.map((message) => message.id === tempAssistantId ? { ...message, content: `Working: ${label}${detail}...` } : message));
+          }
+        } else if (eventName === "tool_call" && parsed && typeof parsed === "object") {
+          const call = parsed as { tool?: unknown; success?: unknown; error_code?: unknown };
+          if (typeof call.tool === "string") setLiveStage(`Tool ${call.tool}${call.success === false ? " failed" : " complete"}`);
+        } else if (eventName === "token" && parsed && typeof parsed === "object") {
+          const piece = (parsed as { text?: unknown }).text;
+          if (typeof piece === "string" && piece.length > 0) {
+            streamedText += piece;
+            setMessages((prev) => prev.map((message) => message.id === tempAssistantId ? { ...message, content: streamedText } : message));
+          }
+        } else if (eventName === "verification_start") {
+          setLiveStage("Verifying build, tests, DOM, pixel, click and console checks...");
+        } else if (eventName === "verification_result" && parsed && typeof parsed === "object") {
+          const check = parsed as { ok?: unknown; failed_reasons?: unknown };
+          if (check.ok === true) {
+            setLiveStage("Verification passed");
+            setLiveRequirementText("Verification passed");
+          } else {
+            const reasons = Array.isArray(check.failed_reasons) ? (check.failed_reasons as unknown[]).slice(0, 2).join("; ") : "";
+            setLiveRequirementText(`Verification failed${reasons ? `: ${reasons}` : ""}`);
+            setLiveStage("Verification failed - repairing...");
+          }
+        } else if (eventName === "security_event" && parsed && typeof parsed === "object") {
+          setLiveRequirementText("Safety scan ignored suspicious repository instructions.");
+          setBanner({ tone: "warn", text: "Repository content contained unsafe instructions that were ignored." });
+        } else if (eventName === "committed") {
+          setLiveStage("Committing verified changes...");
+          setSourceRefreshKey((key) => key + 1);
+          setPreviewKey((key) => key + 1);
         } else if (eventName === "result" && parsed && typeof parsed === "object") {
           results.push(parsed as EditStreamResult);
         } else if (eventName === "error" && parsed && typeof parsed === "object") {
@@ -490,7 +695,13 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
         }
       };
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await reader.read().catch(() => ({ done: true, value: undefined }));
+        if (done && cursor && !ended && reconnects++ < 2) {
+          const resumed = await openStream(cursor);
+          if (!resumed.ok || !resumed.body) throw new Error("Stream interrupted. Reload to confirm edit status.");
+          reader = resumed.body.getReader(); buffer = ""; decoder.decode();
+          continue;
+        }
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         let boundary = buffer.indexOf("\n\n");
@@ -538,7 +749,17 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
         setChangedPaths((prev) => Array.from(new Set([...prev, ...changedPathsNow])));
         setSourceRefreshKey((key) => key + 1);
         setEntitlements((prev) =>
-          prev.map((item) => (item.feature === "ai_edits" ? { ...item, used_value: item.used_value + (data.idempotent ? 0 : 1) } : item)),
+          prev.map((item) =>
+            item.feature === "ai_edits"
+              ? {
+                  ...item,
+                  used_value:
+                    typeof agentInfo?.editsRemaining === "number" && Number.isFinite(item.limit_value)
+                      ? Math.max(0, item.limit_value - agentInfo.editsRemaining)
+                      : item.used_value + (data.idempotent ? 0 : 1),
+                }
+              : item,
+          ),
         );
         setPreviewKey((key) => key + 1);
         try {
@@ -546,6 +767,7 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
           const previewJson = await previewResponse.json().catch(() => ({}));
           const nextPreviewUrl = previewJson?.data?.signedPreview?.url ?? previewJson?.data?.previewUrl;
           if (typeof nextPreviewUrl === "string" && nextPreviewUrl.length > 0) setPreviewUrl(nextPreviewUrl);
+          setPreviewKey((key) => key + 1);
         } catch {
           // Preview refresh is best-effort; the verified edit already succeeded.
         }
@@ -800,7 +1022,13 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
         ))}
       </div>
 
-      <div className="studio-grid" data-mobile={mobileTab}>
+      <div
+        ref={gridRef}
+        className={`studio-grid${resizingPane ? " is-resizing" : ""}`}
+        data-mobile={mobileTab}
+        data-maximized={maximizedPane ?? undefined}
+        style={{ ["--studio-chat-w" as string]: `${chatPaneWidth}px`, ["--studio-code-w" as string]: `${codePaneWidth}px` }}
+      >
         {/* ---------------------------------------------------------------- CHAT */}
         <section className="studio-pane studio-chat" aria-label="AI editing chat">
           <div className="studio-pane-head">
@@ -822,6 +1050,15 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
                   Upgrade
                 </Link>
               )}
+              <button
+                type="button"
+                className="studio-pane-icon-btn"
+                onClick={() => setMaximizedPane((p) => (p === "chat" ? null : "chat"))}
+                aria-label={maximizedPane === "chat" ? "Restore Studio chat" : "Maximize Studio chat"}
+                title={maximizedPane === "chat" ? "Restore panel" : "Maximize panel"}
+              >
+                {maximizedPane === "chat" ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              </button>
             </div>
           </div>
 
@@ -849,7 +1086,7 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
               </button>
             </div>
           )}
-          {workspaceHealth?.sandbox === "recovering" && (
+          {workspaceHealth?.sandbox === "recovering" && workspaceHealth.preview !== "ready" && (
             <div className="studio-banner" role="status" style={{ marginTop: 12 }}>
               <Loader2 size={14} className="spin" /> Preparing workspace…
             </div>
@@ -877,6 +1114,11 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
                   )}
                   <div className="msg-bubble" style={message.pending ? { opacity: 0.7 } : undefined}>
                     {message.content}
+                    {message.role === "assistant" && typeof message.tool_calls?.[0]?.undoCheckpoint === "string" && (
+                      <UndoEdit projectId={projectId} checkpointId={message.tool_calls[0].undoCheckpoint} refresh={() => {
+                        setSourceRefreshKey(k => k + 1); setPreviewKey(k => k + 1); void loadProject();
+                      }} />
+                    )}
                     {changes.length > 0 && (
                       <div className="msg-meta">
                         {changes.map((change) => (
@@ -895,12 +1137,17 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
                         ))}
                       </div>
                     )}
-                    {agent?.verification && (flags.build !== null || flags.preview !== null || flags.tests !== null) && (
+                    {(agent?.modeLabel || (agent?.verification && (flags.build !== null || flags.preview !== null || flags.tests !== null))) && (
                       <div className="msg-meta" aria-label="Verification">
-                        <span className={`badge ${flags.build ? "success" : "danger"}`}>Build {flags.build ? "✓" : "✗"}</span>
-                        <span className={`badge ${flags.preview ? "success" : "danger"}`}>Preview {flags.preview ? "✓" : "✗"}</span>
-                        <span className={`badge ${flags.tests ? "success" : "danger"}`}>Tests {flags.tests ? "✓" : "✗"}</span>
-                        {agent.recovered && <span className="badge info">Workspace recovered</span>}
+                        {agent?.modeLabel && (
+                          <span className="badge" title={typeof agent.modeConfidence === "number" ? `${agent.modeLabel} mode (${Math.round(agent.modeConfidence * 100)}% confidence)` : `${agent.modeLabel} mode`}>
+                            {agent.modeLabel}
+                          </span>
+                        )}
+                        {agent?.verification && flags.build !== null && <span className={`badge ${flags.build ? "success" : "danger"}`}>Build {flags.build ? "✓" : "✗"}</span>}
+                        {agent?.verification && flags.preview !== null && <span className={`badge ${flags.preview ? "success" : "danger"}`}>Preview {flags.preview ? "✓" : "✗"}</span>}
+                        {agent?.verification && flags.tests !== null && <span className={`badge ${flags.tests ? "success" : "danger"}`}>Tests {flags.tests ? "✓" : "✗"}</span>}
+                        {agent?.recovered && <span className="badge info">Workspace recovered</span>}
                       </div>
                     )}
                     {!isUser && message.role === "assistant" && message.run_id && !message.pending && (
@@ -942,6 +1189,7 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
                       <i />
                       <i />
                     </span>
+                    {liveMode ? `${liveMode.charAt(0).toUpperCase()}${liveMode.slice(1)} mode · ` : ""}
                     {liveStage ? liveStage : "Applying your edit, versioning files and verifying the preview…"}
                   </span>
                   {liveRequirementText && <span className="faint" style={{ display: "block", marginTop: 6, fontSize: 11.5 }}>{liveRequirementText}</span>}
@@ -969,7 +1217,46 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
             </div>
           )}
 
-          <div className="chat-composer">
+          {composerOpen ? (
+            <div className="chat-composer">
+              <div className="composer-close-bar">
+                <span className="composer-close-title">Composer</span>
+                <button
+                  type="button"
+                  className="studio-pane-icon-btn"
+                  onClick={() => setComposerOpen(false)}
+                  aria-label="Close composer panel"
+                  title="Close composer"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <ComposerReview key={projectId} projectId={projectId} disabled={sending} onApplied={(paths) => {
+              setSourceRefreshKey(key => key + 1);
+              setPreviewKey(key => key + 1);
+              void loadProject().then(() => { if (paths[0]) setActiveFile(paths[0]); });
+            }} />
+            <SmartComposerPanel
+              key={`smart-${projectId}`}
+              projectId={projectId}
+              disabled={sending}
+              history={messages.filter((m): m is typeof m & { role: "user" | "assistant" } => m.role === "user" || m.role === "assistant").map((m) => ({ role: m.role, content: m.content }))}
+              onApplied={(paths) => {
+                setSourceRefreshKey((key) => key + 1);
+                setPreviewKey((key) => key + 1);
+                void loadProject().then(() => { if (paths[0]) setActiveFile(paths[0]); });
+              }}
+            />
+            <ImageAnalyzerPanel
+              key={`vision-${projectId}`}
+              projectId={projectId}
+              disabled={sending}
+              onApplied={(paths) => {
+                setSourceRefreshKey((key) => key + 1);
+                setPreviewKey((key) => key + 1);
+                void loadProject().then(() => { if (paths[0]) setActiveFile(paths[0]); });
+              }}
+            />
             <textarea
               ref={textareaRef}
               value={input}
@@ -987,20 +1274,37 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
               disabled={sending}
             />
             <div className="composer-bar">
-              <select
-                className="select"
-                value={selectedModelId}
-                onChange={(event) => setSelectedModelId(event.target.value)}
-                aria-label="AI model"
-                disabled={sending || models.length === 0}
-                title={selectedModel?.description}
-              >
-                {models.map((model) => (
-                  <option key={model.id} value={model.id}>
-                    {model.displayName}
-                  </option>
-                ))}
-              </select>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                <select
+                  className="select"
+                  value={mode}
+                  onChange={(event) => setMode(event.target.value as StudioMode)}
+                  aria-label="Studio mode"
+                  disabled={sending}
+                  title="Auto classifies each request. Lock a mode to force Chat, Explain, Review, Build, Debug, Test or Terminal behavior."
+                  style={{ maxWidth: 104 }}
+                >
+                  {STUDIO_MODES.map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="select"
+                  value={selectedModelId}
+                  onChange={(event) => setSelectedModelId(event.target.value)}
+                  aria-label="AI model"
+                  disabled={sending || models.length === 0}
+                  title={selectedModel?.description}
+                >
+                  {models.map((model) => (
+                    <option key={model.id} value={model.id}>
+                      {model.displayName}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <span className="faint studio-hide-sm" style={{ fontSize: 11 }}>⌘/Ctrl + ↵</span>
                 <button type="button" className="send-btn" onClick={() => void sendPrompt()} disabled={sending || input.trim().length < 2 || models.length === 0 || workspaceHealth?.sandbox === "failed"} aria-label="Send prompt">
@@ -1009,7 +1313,28 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
               </div>
             </div>
           </div>
+          ) : (
+            <div className="composer-reopen-bar">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setComposerOpen(true)}
+                aria-label="Open composer panel"
+              >
+                <Sparkles size={13} /> Open Composer
+              </button>
+            </div>
+          )}
         </section>
+
+        <button
+          type="button"
+          className="studio-resizer"
+          aria-label="Resize Studio chat and preview panels"
+          title="Drag to resize chat & preview (double-click to reset)"
+          onPointerDown={startPaneResize("chat")}
+          onDoubleClick={() => setChatPaneWidth(340)}
+        />
 
         {/* ------------------------------------------------------------- PREVIEW */}
         <section className="studio-pane studio-preview" aria-label="Live preview">
@@ -1034,24 +1359,42 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
               </button>
             </div>
             <div className="preview-toolbar-group">
+              <button type="button" className="btn btn-ghost btn-sm" disabled={!previewUrl} aria-pressed={inspect} onClick={() => { setInspect(!inspect); setElement(null); }}>{inspect ? "Stop inspecting" : "Inspect"}</button>
               {isPublished && deployedUrl && (
                 <a href={deployedUrl} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
                   <Globe size={13} /> <span className="studio-hide-sm">Live site</span>
                 </a>
               )}
-              {workspaceHealth?.sandbox === "recovering" && <span className="badge warn">Preparing workspace</span>}
+              {workspaceHealth?.sandbox === "recovering" && workspaceHealth.preview !== "ready" && <span className="badge warn">Preparing workspace</span>}
               {workspaceHealth?.sandbox === "failed" && <span className="badge danger">Workspace unavailable</span>}
               <span className="badge success">
                 <span className="dot" /> Preview live
               </span>
+              <button
+                type="button"
+                className="studio-pane-icon-btn"
+                onClick={() => setMaximizedPane((p) => (p === "preview" ? null : "preview"))}
+                aria-label={maximizedPane === "preview" ? "Restore Live preview" : "Maximize Live preview"}
+                title={maximizedPane === "preview" ? "Restore panel" : "Maximize panel"}
+              >
+                {maximizedPane === "preview" ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              </button>
             </div>
           </div>
+          {inspect && element && (
+            <div className="studio-inspect-drawer" role="region" aria-label="Inspect element editor">
+              <ComposerReview key={JSON.stringify(element)} projectId={projectId} disabled={sending} element={element} onApplied={() => {
+                setElement(null); setInspect(false); setPreviewKey(v => v + 1); setSourceRefreshKey(v => v + 1); void loadProject();
+              }} />
+            </div>
+          )}
           <div className="preview-stage">
             <div className={`preview-frame ${device}`}>
               <iframe
                 key={`${previewKey}-${device}`}
                 title="Project preview"
-                {...(previewUrl ? { src: `${previewUrl}${previewUrl.includes("?") ? "&" : "?"}v=${previewKey}` } : { srcDoc: fallbackPreviewHtml })}
+                ref={previewFrame}
+                {...(previewUrl ? { src: `${previewUrl}${previewUrl.includes("?") ? "&" : "?"}v=${previewKey}${inspect ? "&inspect=1" : ""}` } : { srcDoc: fallbackPreviewHtml })}
                 sandbox="allow-scripts allow-forms allow-popups allow-modals"
               />
             </div>
@@ -1065,6 +1408,15 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
           </div>
         </section>
 
+        <button
+          type="button"
+          className="studio-resizer"
+          aria-label="Resize preview and workspace panels"
+          title="Drag to resize preview & workspace (double-click to reset)"
+          onPointerDown={startPaneResize("code")}
+          onDoubleClick={() => setCodePaneWidth(300)}
+        />
+
         {/* ---------------------------------------------------------------- CODE */}
         <aside className="studio-pane studio-code" aria-label="Read-only source explorer and workspace tools">
           <div className="studio-pane-head">
@@ -1072,7 +1424,18 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
               <Code2 size={15} />
               <strong>Workspace</strong>
             </div>
-            <span className="badge">{files.length} file{files.length === 1 ? "" : "s"}</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <span className="badge">{files.length} file{files.length === 1 ? "" : "s"}</span>
+              <button
+                type="button"
+                className="studio-pane-icon-btn"
+                onClick={() => setMaximizedPane((p) => (p === "code" ? null : "code"))}
+                aria-label={maximizedPane === "code" ? "Restore Workspace" : "Maximize Workspace"}
+                title={maximizedPane === "code" ? "Restore panel" : "Maximize panel"}
+              >
+                {maximizedPane === "code" ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              </button>
+            </div>
           </div>
           <div className="file-pills" role="tablist" aria-label="Workspace panels" style={{ marginBottom: 10, flexWrap: "wrap" }}>
             {([["source","Source"],["harness","Harness"],["history","History"],["tasks","Tasks"],["assets","Assets"],["knowledge","Knowledge"],["database","Database"],["files","Versions"]] as Array<["source" | "harness" | "history" | "tasks" | "assets" | "knowledge" | "database" | "files", string]>).map(([id, label]) => (
@@ -1158,6 +1521,7 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
                   textareaRef.current?.focus();
                 }}
                 onWorkspaceChanged={() => {
+                  setSourceRefreshKey(key => key + 1);
                   void loadProject();
                   setPreviewKey((key) => key + 1);
                 }}

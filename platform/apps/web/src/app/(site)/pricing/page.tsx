@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowUpRight, Check } from "lucide-react";
 import { getAuthContext } from "@/lib/auth";
 import { PricingTable } from "@/components/PricingTable";
+import { getLivePlanCatalog } from "@/features/plans/catalog";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,7 @@ export const metadata: Metadata = {
 
 export default async function PricingPage({ searchParams }: { searchParams: Promise<{ upgrade?: string; from?: string }> }) {
   const params = await searchParams;
+  const plans = await getLivePlanCatalog();
   let currentPlan = "free";
   try {
     const auth = await getAuthContext();
@@ -44,7 +46,7 @@ export default async function PricingPage({ searchParams }: { searchParams: Prom
 
       <section style={{ paddingBottom: 30 }}>
         <div className="shell">
-          <PricingTable currentPlan={currentPlan} />
+          <PricingTable currentPlan={currentPlan} plans={plans} />
         </div>
       </section>
 

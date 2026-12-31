@@ -177,12 +177,14 @@ export async function getWorkspaceHealth(input: {
   provider?: SandboxProviderLike;
   store?: StudioWorkspaceStore;
   provisionIfMissing?: boolean;
+  hasIndex?: boolean;
+  files?: ProjectFile[];
 }): Promise<WorkspaceHealth> {
   const storeRef = input.store ?? workspaceStore();
   const provider = input.provider ?? workspaceProvider();
   const project = await requireProjectInOrg(input.projectId, input.orgId);
-  const files = await canonicalProjectFiles(project.id, input.orgId);
-  const hasIndex = files.some((f) => f.path === "index.html");
+  const files = input.files ?? (input.hasIndex !== undefined && input.provisionIfMissing !== true ? null : await canonicalProjectFiles(project.id, input.orgId));
+  const hasIndex = input.hasIndex ?? (files ? files.some((f) => f.path === "index.html") : false);
   let binding = await getActiveBinding(storeRef, project.id);
   if (!binding || !isBindingUsable(binding)) {
     const latest = await getLatestBinding(storeRef, project.id);
@@ -192,7 +194,8 @@ export async function getWorkspaceHealth(input: {
     // GET/health checks are side-effect free unless the caller explicitly opts in.
     if (input.provisionIfMissing === true) {
       try {
-        binding = await provisionProjectWorkspace({ projectId: project.id, orgId: input.orgId, provider, store: storeRef, files });
+        const provisionFiles = files ?? (await canonicalProjectFiles(project.id, input.orgId));
+        binding = await provisionProjectWorkspace({ projectId: project.id, orgId: input.orgId, provider, store: storeRef, files: provisionFiles });
       } catch (error) {
         const latestAfter = (await getLatestBinding(storeRef, project.id)) ?? latest;
         return {
@@ -206,6 +209,10 @@ export async function getWorkspaceHealth(input: {
           retryable: true,
         };
       }
+    } else if (provider.name === "local-html" && hasIndex && (!latest || latest.status !== "failed")) {
+      // Built-in in-process local-html sandbox initializes lazily in <5ms on edit;
+      // do not block the Studio UI with an infinite "Preparing workspace…" spinner.
+      return { sandbox: "recovering", preview: "ready", bindingId: null, providerKey: "local-html", lastHealthCheckAt: latest?.last_health_check_at ?? null, expiresAt: null, errorCode: null, retryable: true };
     } else {
       return { sandbox: "recovering", preview: "recovering", bindingId: latest ? String(latest.id) : null, providerKey: latest?.provider_key ?? null, lastHealthCheckAt: latest?.last_health_check_at ?? null, expiresAt: latest?.expires_at ?? null, errorCode: latest?.error_code ?? null, retryable: true };
     }

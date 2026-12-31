@@ -17,6 +17,7 @@ import { fulfilCreditPackagePurchase, getCreditPackage } from "@/features/credit
 import { requireBillingProfileForPayment } from "@/features/billing/gate";
 import { handlePaymentSuccessInvoice } from "@/features/billing/invoices";
 import { emitEmailEvent } from "@getlayers/email-core";
+import { getDefaultPlanOptionAmount, getLivePlan, type ManagedBillingOption, type ManagedPlanDefinition } from "@/features/plans/catalog";
 
 async function emitBillingEmail(eventKey: string, orgId: string, variables: Record<string, unknown>, idempotencyKey: string, userId?: string | null): Promise<void> {
   try {
@@ -63,8 +64,22 @@ function optionFor(plan: PlanId, billingOption: BillingOptionId) {
   return option;
 }
 
-function subscriptionPlanId(plan: PlanId, billingOption: BillingOptionId): string | null {
+async function liveOptionFor(plan: PlanId, billingOption: BillingOptionId): Promise<{ definition: ManagedPlanDefinition; option: ManagedBillingOption }> {
+  const definition = await getLivePlan(plan);
+  const option = definition.billingOptions.find((o) => o.id === billingOption);
+  if (!option) throw new AppError("VALIDATION_ERROR", `${definition.name} does not support the ${billingOption} billing option.`, 400);
+  return { definition, option };
+}
+
+function subscriptionPlanId(plan: PlanId, billingOption: BillingOptionId, option?: ManagedBillingOption): string | null {
+  if (option?.razorpayPlanId) return option.razorpayPlanId;
   if (plan !== "pro") return null;
+  if (option) {
+    const defaultAmount = getDefaultPlanOptionAmount(plan, billingOption);
+    if (defaultAmount !== null && option.amountInr !== defaultAmount) {
+      return null;
+    }
+  }
   if (billingOption === "monthly") return env.razorpayPlanProMonthly ?? null;
   if (billingOption === "yearly") return env.razorpayPlanProYearly ?? null;
   return null;
@@ -100,13 +115,13 @@ export async function createCheckoutSession(input: { auth: AuthContext; plan: "p
     entryPoint: "plan_checkout",
     metadata: { plan: input.plan, billingOption: input.billingOption },
   });
-  const option = optionFor(input.plan, input.billingOption);
+  const { definition: livePlan, option } = await liveOptionFor(input.plan, input.billingOption);
   const org = await getStore().requireOrg(auth.orgId);
   if (org.plan === input.plan && org.plan_status === "active" && input.plan !== "pro") {
-    throw new AppError("CONFLICT", "This workspace already has lifetime Full Stack access.", 409);
+    throw new AppError("CONFLICT", `This workspace already has lifetime ${livePlan.name} access.`, 409);
   }
 
-  const planId = option.interval === "one_time" ? null : subscriptionPlanId(input.plan, input.billingOption);
+  const planId = option.interval === "one_time" ? null : subscriptionPlanId(input.plan, input.billingOption, option);
   let discountInr = 0;
   let couponType: string | null = null;
   let couponCode: string | null = null;
@@ -194,7 +209,7 @@ export async function createCheckoutSession(input: { auth: AuthContext; plan: "p
       ...(couponCode ? { couponCode, discountInr, payableInr: option.amountInr } : {}),
       currency: "INR",
       name: "ABHIBHIDEVELOPER Studio",
-      description: `${getPlan(input.plan).name} · ${option.label}`,
+      description: `${livePlan.name} · ${option.label}`,
       prefill: { name: auth.displayName, email: auth.email },
       notes,
     };
@@ -234,7 +249,7 @@ export async function createCheckoutSession(input: { auth: AuthContext; plan: "p
     ...(couponCode ? { couponCode, discountInr, payableInr } : {}),
     currency: "INR",
     name: "ABHIBHIDEVELOPER Studio",
-    description: `${getPlan(input.plan).name} · ${option.label}`,
+    description: `${livePlan.name} · ${option.label}`,
     prefill: { name: auth.displayName, email: auth.email },
     notes,
   };
@@ -305,7 +320,8 @@ async function activateSubscription(input: {
   if (input.razorpayPaymentId) {
     const alreadyInvoiced = await store.getOne<Record<string, unknown>>("billing_invoices", { provider_payment_id: input.razorpayPaymentId });
     if (!alreadyInvoiced) {
-      const priceInr = optionFor(input.plan, input.billingOption).amountInr;
+      const { definition: liveDef, option: liveOpt } = await liveOptionFor(input.plan, input.billingOption);
+      const priceInr = liveOpt.amountInr;
       await store.insertRow("billing_invoices", {
         org_id: org.id,
         user_id: null,
@@ -314,7 +330,7 @@ async function activateSubscription(input: {
         provider_payment_id: input.razorpayPaymentId,
         provider_order_id: input.razorpayOrderId ?? null,
         plan_key: input.plan,
-        description: `${getPlan(input.plan).name} plan (${input.billingOption})`,
+        description: `${liveDef.name} plan (${input.billingOption})`,
         amount: priceInr,
         currency: "INR",
         status: "paid",
@@ -340,7 +356,8 @@ async function activateSubscription(input: {
     metadata: { plan: input.plan, billingOption: input.billingOption, source: input.source, periodEnd },
   });
   if (!input.suppressActivationEmail) {
-    await emitBillingEmail("billing.subscription_activated", org.id, { plan_name: getPlan(input.plan).name, billing_date: periodEnd ?? "", amount_paid: String(optionFor(input.plan, input.billingOption).amountInr), cta_url: `${env.appUrl}/dashboard/billing`, billing_url: `${env.appUrl}/dashboard/billing` }, `billing.subscription_activated:${org.id}:${periodStart}:${input.plan}`);
+    const { definition: liveDef, option: liveOpt } = await liveOptionFor(input.plan, input.billingOption);
+    await emitBillingEmail("billing.subscription_activated", org.id, { plan_name: liveDef.name, billing_date: periodEnd ?? "", amount_paid: String(liveOpt.amountInr), cta_url: `${env.appUrl}/dashboard/billing`, billing_url: `${env.appUrl}/dashboard/billing` }, `billing.subscription_activated:${org.id}:${periodStart}:${input.plan}`);
   }
   return updated;
 }
@@ -359,7 +376,7 @@ async function applyPostPaymentEffects(input: {
   couponCode?: string | null;
 }): Promise<void> {
   const store = getStore();
-  const option = optionFor(input.plan, input.billingOption);
+  const { option } = await liveOptionFor(input.plan, input.billingOption);
   if (input.couponCode) {
     try {
       const redeemed = await redeemCoupon({
@@ -644,7 +661,7 @@ export async function activateDemoPlan(auth: AuthContext, plan: PlanId, billingO
     entryPoint: "demo_plan_activation",
     metadata: { plan, billingOption },
   });
-  const option = optionFor(plan, billingOption);
+  const { definition: liveDef, option } = await liveOptionFor(plan, billingOption);
   const periodEnd = addPeriod(new Date(), billingOption);
   const store = getStore();
   await store.recordSubscription({
@@ -673,7 +690,7 @@ export async function activateDemoPlan(auth: AuthContext, plan: PlanId, billingO
     resource_id: auth.orgId,
     metadata: { plan, billingOption, amountInr: option.amountInr },
   });
-  await emitBillingEmail("billing.subscription_activated", auth.orgId, { plan_name: getPlan(plan).name, billing_date: periodEnd ?? "", amount_paid: `INR ${option.amountInr.toFixed(2)}`, cta_url: `${env.appUrl}/dashboard/billing`, billing_url: `${env.appUrl}/dashboard/billing` }, `billing.subscription_activated:${auth.orgId}:demo:${periodEnd ?? Date.now()}`, auth.userId);
+  await emitBillingEmail("billing.subscription_activated", auth.orgId, { plan_name: liveDef.name, billing_date: periodEnd ?? "", amount_paid: `INR ${option.amountInr.toFixed(2)}`, cta_url: `${env.appUrl}/dashboard/billing`, billing_url: `${env.appUrl}/dashboard/billing` }, `billing.subscription_activated:${auth.orgId}:demo:${periodEnd ?? Date.now()}`, auth.userId);
   return org;
 }
 
@@ -782,7 +799,7 @@ export async function applyRazorpayWebhook(eventName: string, eventId: string, p
         const paymentEntity = payloadNode.payment?.entity;
         const paidAmount = paymentEntity?.amount !== undefined && paymentEntity?.amount !== null
           ? Number(paymentEntity.amount) / 100
-          : optionFor(ctx.plan, ctx.billingOption).amountInr;
+          : (await liveOptionFor(ctx.plan, ctx.billingOption)).option.amountInr;
         if (eventName === "subscription.charged") {
           await emitBillingEmail("billing.payment_succeeded", ctx.orgId, { plan_name: getPlan(ctx.plan).name, amount_paid: `INR ${paidAmount.toFixed(2)}`, billing_date: periodEnd ?? "", cta_url: `${env.appUrl}/dashboard/billing`, billing_url: `${env.appUrl}/dashboard/billing` }, `billing.payment_succeeded:${chargedPaymentId}`);
         }

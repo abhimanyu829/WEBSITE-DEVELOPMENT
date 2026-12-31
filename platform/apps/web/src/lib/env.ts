@@ -119,6 +119,12 @@ const webEnvSchema = z
     // Studio sandbox auto-recovery (Phases 45-52; default true)
     STUDIO_SANDBOX_AUTORECOVERY: optionalBoolFlag,
 
+    // Phases 53-60 Python Studio engine (primary when both URL and secret are set; TS bridge fallback otherwise)
+    STUDIO_ENGINE_URL: optionalUrl,
+    STUDIO_ENGINE_JWT_SECRET: optionalString,
+    STUDIO_ENGINE_REQUEST_TIMEOUT_MS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1000).max(600_000).optional()),
+    STUDIO_ENGINE_STREAM_TIMEOUT_MS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(5000).max(900_000).optional()),
+
     // Observability
     LOG_LEVEL: z.preprocess(emptyToUndefined, z.enum(["debug", "info", "warn", "error"]).default("info")),
     SERVICE_NAME: z.preprocess(emptyToUndefined, z.string().default("getlayers-web")),
@@ -233,6 +239,10 @@ const webEnvSchema = z
       billingEmailWebhookToken: value.BILLING_EMAIL_WEBHOOK_TOKEN,
       billingEmailFrom: value.BILLING_EMAIL_FROM,
       studioSandboxAutorecovery: value.STUDIO_SANDBOX_AUTORECOVERY,
+      studioEngineUrl: value.STUDIO_ENGINE_URL,
+      studioEngineJwtSecret: value.STUDIO_ENGINE_JWT_SECRET,
+      studioEngineRequestTimeoutMs: value.STUDIO_ENGINE_REQUEST_TIMEOUT_MS ?? 60_000,
+      studioEngineStreamTimeoutMs: value.STUDIO_ENGINE_STREAM_TIMEOUT_MS ?? 300_000,
       logLevel: value.LOG_LEVEL,
       serviceName: value.SERVICE_NAME,
       sentryDsn: value.SENTRY_DSN,

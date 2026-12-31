@@ -1,0 +1,16 @@
+# Studio phase ledger
+
+- 0 — Partial inventory. See studio-upgrade-audit.md.
+- 1 — In progress. Authenticated preview API, web proxy, file selection and patch download added. System Python ran 47 tests successfully in 53.05s, including a two-file HTTP preview with unchanged file hashes. Web typecheck exited 0. Initial Studio Vitest run: 29 passed, 2 failed. No browser verification. No persistent plans, interactive hunk editing or commit endpoint yet.
+- Regression follow-up: local HTML preview readiness no longer implies a provisioned sandbox. Studio Vitest rerun: 31 passed in 113.33s (6 files, exit 0). TypeScript rerun exited 0. The engine chat tool allowlist is empty as required by the existing classifier test.
+- 1 follow-up — Selection, confirmation, staged checks, backup, publication and refresh hooks added. Chrome component integration measured 418 ms to signed preview, verified selective publication and quota refund on TS2322. Generated CRUD route integration passed. Engine suite: 52 passed. See studio-test-evidence.md. Full Studio page, production verifier and crash recovery across stores remain unverified. Phase 1 remains open.
+- 2–3 — Source selection and scoped multi-edit drafts implemented. Context resolution filters sensitive files and limits combined output to 40,000 characters. Not all mention sources are connected.
+- 4 — Chat and Composer capture before/after snapshots in web checkpoint storage. Undo from chat or History creates another version. Local store integration tested middle-edit reversal, repeat rejection and conflict handling. Only unambiguous single-span merges are supported for later edits to the same file. No distributed write lock or Git-backed per-run undo guarantee.
+- 5 — Structured chat SSE with bounded local replay, two reconnect attempts and scoped cursors. Workspace file stores an autonomy ceiling; owners/admins change it through the web route. Levels 1–2 restrict direct engine edits. Not a distributed policy or durable event store.
+- 6 — Dependency-aware dispatch for planned tools and repairs, concurrent quality/security review, checkpoint flush errors propagated. Execution remains serial for writes. LangGraph still uses MemorySaver; durable PostgreSQL resumption and independent model agents are not established.
+- 7 — Critical heuristics plus high-severity confirmation bound to selected Composer changes. Not comprehensive static analysis. Workspace severity overrides and graph-wide interrupts are outstanding.
+- 8 — Optional preview inspector uses static HTML and JSX labels, with optional data-studio-source path:line hints. Ambiguous matches rejected. No automatic JSX compiler instrumentation or dynamic expression mapping.
+- 9 — Cursor-aware inline buffer and ghost overlay, bounded complete-file selection on nontruncated files. No unrestricted large-file support.
+- 10 — Composer terminal checks, source-bound diagnostics, reviewed repairs and rerun. Requires configured runtime; API fixture uses controlled command and model responses. No real external model or production sandbox assertion.
+- 11 — Run-local index and vector reuse. No provider resilience or cost benchmark claims.
+- 12 — 65 engine tests, 8 targeted web tests with Chrome. Full 20-scenario QA still open.
