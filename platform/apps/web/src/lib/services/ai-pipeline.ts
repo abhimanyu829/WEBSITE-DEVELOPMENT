@@ -92,10 +92,8 @@ async function resolveModel(orgPlan: AuthContext["plan"], requestedId?: string):
     if (!found.is_enabled) throw new AppError("MODEL_DISABLED", `${found.display_name} has been disabled by the workspace admin. Pick another model.`, 403);
     model = found;
   } else {
-    const available = await store.availableModelsForPlan(orgPlan);
-    model = available.find((m) => m.is_default) ?? available[0];
+    throw new AppError("MODEL_NOT_AVAILABLE", "Select an AI model in the Studio editor before sending a prompt.", 400);
   }
-  if (!model) throw new AppError("MODEL_NOT_AVAILABLE", "No AI model is enabled for your plan yet. Contact the workspace admin.", 403);
   if (!model.allowed_plans.includes(orgPlan)) {
     throw new AppError("MODEL_NOT_AVAILABLE", `${model.display_name} is not included in the ${orgPlan} plan. Choose another model or upgrade.`, 402);
   }
@@ -292,33 +290,8 @@ export async function runLegacyAiEdit(input: {
             requestId: run.id,
           });
         } catch (error) {
-          if (error instanceof AppError && error.code === "FEATURE_RESTRICTED") throw error;
-          const fallback = await resolvePhase6FallbackModel({ orgId: auth.orgId, plan: auth.plan });
-          if (!fallback) throw error;
-          if (fallback.provider !== "getlayers") {
-            if (!(await store.isFeatureEnabled("premium_models", true))) {
-              throw new AppError("MODEL_NOT_AVAILABLE", "Premium models are temporarily disabled by the platform admin.", 503);
-            }
-            await store.checkEntitlement(auth.orgId, "premium_models", 1);
-          }
-          await store.writeAudit({
-            org_id: auth.orgId,
-            actor_user_id: auth.userId,
-            action: "custom_provider.fallback",
-            resource_type: "project",
-            resource_id: project.id,
-            metadata: {
-              runId: run.id,
-              providerKey: activeCustom.providerKey,
-              modelId: activeCustom.modelId,
-              fallbackProvider: fallback.provider,
-              fallbackModelId: fallback.model_id,
-              error: error instanceof Error ? redactSecrets(error.message).text.slice(0, 200) : "custom provider failed",
-            },
-          });
-          activeModel = fallback;
-          activeCustom = null;
-          result = await runModel({ config: fallback, prompt: promptForTurn, files: currentFiles, history: historyForTurn });
+          // Strictly use ONLY the user's selected model — never silently fall back to another model.
+          throw error;
         }
       } else {
         result = await runModel({ config: activeModel, prompt: promptForTurn, files: currentFiles, history: historyForTurn });

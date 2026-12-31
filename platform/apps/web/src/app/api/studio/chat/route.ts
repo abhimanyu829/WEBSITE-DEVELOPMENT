@@ -143,11 +143,7 @@ async function resolveModel(auth: AuthContext, requestedId?: string): Promise<{ 
     }
     throw new AppError("MODEL_NOT_AVAILABLE", "The selected model no longer exists. Pick another model.", 404);
   }
-  if (!model) {
-    const available = await store.availableModelsForPlan(auth.plan);
-    model = available.find((item) => item.is_default) ?? available[0];
-  }
-  if (!model) throw new AppError("MODEL_NOT_AVAILABLE", "No AI model is enabled for your plan yet. Contact the workspace admin.", 403);
+  if (!model) throw new AppError("MODEL_NOT_AVAILABLE", "Select an AI model in the Studio editor before sending a prompt.", 400);
   if (!model.is_enabled) throw new AppError("MODEL_DISABLED", `${model.display_name} has been disabled by the workspace admin. Pick another model.`, 403);
   if (!model.allowed_plans.includes(auth.plan)) {
     throw new AppError("MODEL_NOT_AVAILABLE", `${model.display_name} is not included in the ${auth.plan} plan. Choose another model or upgrade.`, 402);
@@ -211,6 +207,21 @@ function responsePayloadMessage(message: ChatMessageRow) {
   };
 }
 
+async function isStudioEngineReachable(): Promise<boolean> {
+  if (!isStudioEngineConfigured()) return false;
+  const config = getStudioEngineConfig();
+  if (!config) return false;
+  try {
+    const res = await fetch(`${config.baseUrl}/api/v1/health/ready`, {
+      method: "GET",
+      signal: AbortSignal.timeout(1500),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function POST(request: Request) {
   const { requestId } = requestContext(request);
   try {
@@ -222,9 +233,9 @@ export async function POST(request: Request) {
     const cursor = request.headers.get("Last-Event-ID");
     if (cursor) return EventReplay.resume(replayOwner, cursor);
 
-    // Emergency bridge: when the Python engine is not configured, reuse the existing
-    // tested TypeScript edit stream exactly as-is. No new behavior replaces it.
-    if (!isStudioEngineConfigured()) {
+    // Route to the built-in TypeScript edit stream when the Python engine is not
+    // configured OR not reachable, so Studio never stalls on "temporarily unavailable".
+    if (!(await isStudioEngineReachable())) {
       const legacyBody = JSON.stringify({
         prompt: input.prompt,
         ...(input.modelConfigId ? { modelConfigId: input.modelConfigId } : {}),
