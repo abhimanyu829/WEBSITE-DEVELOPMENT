@@ -108,6 +108,10 @@ export function BillingProfileForm({
       setError(result.error ?? "Could not send a verification code. Please try again.");
       return;
     }
+    if (!result.data.delivered) {
+      setError("Verification email could not be delivered right now. Please try again.");
+      return;
+    }
     setCodeSent(true);
     setNotice("A 6-character verification code was sent to your billing email. It expires in 10 minutes.");
   }
