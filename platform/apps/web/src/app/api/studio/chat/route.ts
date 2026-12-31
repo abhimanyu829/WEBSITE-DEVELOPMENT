@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getStore, nowIso } from "@getlayers/db";
 import { AppError, isAppError, validateProjectPath, type AiOperation, type AuthContext, type ChangedFileLike, type ChatMessageRow } from "@getlayers/shared";
 import { isSensitivePath } from "@getlayers/context-security";
+import { parseCustomModelIdentifier, resolveProvider } from "@getlayers/custom-model-providers";
 import { requireAuthContext } from "@/lib/auth";
 import { handleApiError, readJson } from "@/lib/http";
 import { logEvent, requestContext } from "@/lib/logger";
@@ -127,7 +128,21 @@ async function resolveModel(auth: AuthContext, requestedId?: string): Promise<{ 
   }
   const all = await store.listModelConfigs(true);
   let model = requestedId ? all.find((item) => item.id === requestedId) : undefined;
-  if (requestedId && !model) throw new AppError("MODEL_NOT_AVAILABLE", "The selected model no longer exists. Pick another model.", 404);
+  if (requestedId && !model) {
+    const customParsed = parseCustomModelIdentifier(requestedId);
+    if (customParsed) {
+      const provider = await resolveProvider(customParsed.providerKey, store);
+      if (provider && provider.is_enabled !== false) {
+        return {
+          id: `custom:${customParsed.providerKey}/${customParsed.modelId}`,
+          displayName: `${provider.display_name || customParsed.providerKey} · ${customParsed.modelId}`,
+          provider: `custom:${customParsed.providerKey}`,
+          modelId: customParsed.modelId,
+        };
+      }
+    }
+    throw new AppError("MODEL_NOT_AVAILABLE", "The selected model no longer exists. Pick another model.", 404);
+  }
   if (!model) {
     const available = await store.availableModelsForPlan(auth.plan);
     model = available.find((item) => item.is_default) ?? available[0];
