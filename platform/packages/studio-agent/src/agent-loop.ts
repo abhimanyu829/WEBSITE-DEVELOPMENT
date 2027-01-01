@@ -102,6 +102,31 @@ export interface StudioAgentResult {
   errorCode?: string;
 }
 
+function skippedVerification(reason: string): StudioVerification {
+  return {
+    ok: true,
+    buildOk: true,
+    skipped: true,
+    buildLog: "",
+    buildIssues: [],
+    recovered: false,
+    consoleErrors: [],
+    smokeTests: [{ name: "response", passed: true, detail: reason }],
+    visionChecks: { checked: false, passed: true, reasons: [] },
+    screenshotRefs: [],
+    domChecks: {
+      title: null,
+      expectedTexts: [],
+      forbiddenTexts: [],
+      headerPassed: true,
+      headerIssues: [],
+      aboutPresent: false,
+      background: { effectiveBackgroundHex: "#000000", meanLuminance: 0, whiteRatio: 0, whiteBlocks: [] },
+    },
+    failedReasons: [],
+  };
+}
+
 function emptyVerification(reason: string): StudioVerification {
   return {
     ok: false,
@@ -457,13 +482,15 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
         }
         try {
           let parsed: ReturnType<typeof parseSmallModelResponse>;
+          const trimmedReply = plannerOutput.text.trim();
+          const looksLikeMalformedJson = /^\s*(?:```|\{|\[)/.test(trimmedReply) || /"(?:actions|operations|toolCalls)"/.test(trimmedReply) || /\b(?:invalid|not valid)\s+json\b/i.test(trimmedReply);
           try {
             parsed = parseSmallModelResponse(plannerOutput.text);
           } catch (parseError) {
             if (plannerOutput.toolCalls && plannerOutput.toolCalls.length > 0) {
               parsed = parseSmallModelResponse(nativeCallsToProtocolText(plannerOutput.toolCalls, "Planned Studio edit."));
-            } else if ((isConversationalMessage(input.prompt) || isExplanationRequest(input.prompt)) && plannerOutput.text.trim().length > 0) {
-              chatReply = sanitizeUserSummary(plannerOutput.text.trim());
+            } else if (!looksLikeMalformedJson && trimmedReply.length > 0) {
+              chatReply = sanitizeUserSummary(trimmedReply);
               completed = true;
               break;
             } else {
@@ -475,8 +502,9 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
           }
           planSummary = parsed.summary || planSummary;
           const candidate = parsed.actions;
-          if (candidate.length === 0 && (isConversationalMessage(input.prompt) || isExplanationRequest(input.prompt) || isHonestNoOpSummary(planSummary))) {
-            chatReply = sanitizeUserSummary(planSummary || "How can I help you update this template?");
+          // Accept any LLM answer with actions: [] directly — never gate responses on prompt keyword lists.
+          if (candidate.length === 0 && !(baseOptions.expectedTexts.length > 0 || baseOptions.expectDarkBackground || baseOptions.expectAbout)) {
+            chatReply = sanitizeUserSummary(planSummary || "How can I help you with this project?");
             completed = true;
             break;
           }
@@ -644,11 +672,7 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
 
   // Finalize
   if (chatReply !== null && completed) {
-    const verification = emptyVerification("Not applicable for chat/no-op response.");
-    verification.ok = true;
-    verification.buildOk = true;
-    verification.skipped = true;
-    verification.failedReasons = [];
+    const verification = skippedVerification("Not applicable for chat/no-op response.");
     await setStage("verifying", "skipped", "No file changes needed.");
     await setStage("completed", "completed", "Responded without modifying files.");
     const summary = sanitizeUserSummary(chatReply);
@@ -672,11 +696,7 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
   }
 
   if (gracefulRefusal && completed) {
-    const verification = emptyVerification("Not applicable for this request.");
-    verification.ok = true;
-    verification.buildOk = true;
-    verification.skipped = true;
-    verification.failedReasons = [];
+    const verification = skippedVerification("Not applicable for this request.");
     await setStage("verifying", "skipped", "No project changes were needed.");
     await setStage("completed", "completed", "Explained limitation without modifying files.");
     const summary = sanitizeUserSummary(planSummary);

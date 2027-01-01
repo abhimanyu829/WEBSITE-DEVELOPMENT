@@ -614,5 +614,26 @@ describe("heavy-duty Studio agent loop (Phases 45-52)", () => {
     expect(jsonReply.status).toBe("succeeded");
     expect(jsonReply.changed).toHaveLength(0);
     expect(jsonReply.summary).toMatch(/Ready to edit/i);
+    expect(jsonReply.verification.visionChecks.passed).toBe(true);
+    expect(jsonReply.verification.smokeTests.every((t) => t.passed)).toBe(true);
+
+    // Arbitrary phrasing with zero keyword barrier (exact screenshot prompt + long untruncated answer)
+    const longAnswer = "No — not the complete codebase in my upfront context. However, I have on-demand tools (list_files, read_file, grep, file_outline) that can inspect every file in your workspace copy whenever needed. " + "x".repeat(600);
+    const questionReply = await runStudioAgentEdit({
+      orgId: "org-1",
+      projectId: "proj-any-question",
+      prompt: "DID YOU HAVE ACCESS TO THE COMPLETE CODEBASE OF THIS TEMPLATE",
+      files: formaFiles(),
+      maxAttempts: 2,
+      modelPlanner: async () => ({ text: JSON.stringify({ summary: longAnswer, actions: [] }) }),
+    });
+    expect(questionReply.status).toBe("succeeded");
+    expect(questionReply.changed).toHaveLength(0);
+    expect(questionReply.summary.length).toBeGreaterThan(500);
+    expect(questionReply.summary).toContain("on-demand tools");
+    expect(questionReply.summary).not.toContain("The edit could not be completed");
+    expect(questionReply.verification.skipped).toBe(true);
+    expect(questionReply.verification.visionChecks.passed).toBe(true);
+    expect(questionReply.verification.smokeTests.every((t) => t.passed)).toBe(true);
   });
 });
