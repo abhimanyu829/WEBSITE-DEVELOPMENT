@@ -25,7 +25,7 @@ describe("template archive ingestion", () => {
     expect(() => validateArchiveEntry({ path: "C:\\Windows\\system.ini", size: 10 })).toThrow(AppError);
     expect(() => validateArchiveEntry({ path: ".env", size: 10 })).toThrow(AppError);
     expect(() => validateArchiveEntry({ path: "link.html", size: 10, unixMode: 0o120777 })).toThrow(/symlink/i);
-    expect(() => validateArchiveEntry({ path: "huge.html", size: ARCHIVE_LIMITS.maxFileBytes + 1 })).toThrow(/2 MB/);
+    expect(() => validateArchiveEntry({ path: "huge.html", size: ARCHIVE_LIMITS.maxFileBytes + 1 })).toThrow(/25 MB/);
   });
 
   it("rejects a zip containing a zip-slip entry", () => {
@@ -49,10 +49,10 @@ describe("template archive ingestion", () => {
     const badPkg = zipSync({ "index.html": strToU8(HTML), "package.json": strToU8("{not json") });
     expect(() => extractZipTemplate(b64(badPkg))).toThrow(/package\.json/);
 
+    // No file-count cap: verify large multi-file template archives are accepted.
     const entries: Record<string, Uint8Array> = { "index.html": strToU8(HTML) };
-    for (let i = 0; i < ARCHIVE_LIMITS.maxFiles + 1; i += 1) entries[`notes/file-${i}.txt`] = strToU8("x");
-    expect(() => extractZipTemplate(b64(zipSync(entries)))).toThrow(new RegExp(`more than ${ARCHIVE_LIMITS.maxFiles} files`));
-
-    expect(() => extractZipTemplate("A".repeat(7_500_000))).toThrow();
+    for (let i = 0; i < 6000; i += 1) entries[`notes/file-${i}.txt`] = strToU8("x");
+    const manyFilesResult = extractZipTemplate(b64(zipSync(entries)));
+    expect(manyFilesResult.files.length).toBe(6001);
   });
 });

@@ -10,11 +10,15 @@ import { rawEnv } from "@getlayers/shared/env";
 const execFileAsync = promisify(execFile);
 
 export const ARCHIVE_LIMITS = {
-  maxZipBytes: 5 * 1024 * 1024,
-  maxFileBytes: 2 * 1024 * 1024,
-  maxTotalBytes: 15 * 1024 * 1024,
-  maxFiles: 80,
+  maxZipBytes: 100 * 1024 * 1024,
+  maxFileBytes: 25 * 1024 * 1024,
+  maxTotalBytes: 250 * 1024 * 1024,
+  maxFiles: Number.POSITIVE_INFINITY,
 };
+
+function formatMb(bytes: number): string {
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
 
 export interface IngestedTemplate {
   files: { path: string; content: string }[];
@@ -32,7 +36,7 @@ export function validateArchiveEntry(input: { path: string; size: number; unixMo
   if (input.unixMode !== undefined && (input.unixMode & 0o170000) === 0o120000) {
     throw new AppError("VALIDATION_ERROR", `Archive entry "${input.path}" is a symlink, which is not allowed.`, 400);
   }
-  if (input.size > ARCHIVE_LIMITS.maxFileBytes) throw new AppError("VALIDATION_ERROR", `Archive entry "${input.path}" exceeds the 2 MB per-file limit.`, 400);
+  if (input.size > ARCHIVE_LIMITS.maxFileBytes) throw new AppError("VALIDATION_ERROR", `Archive entry "${input.path}" exceeds the ${formatMb(ARCHIVE_LIMITS.maxFileBytes)} per-file limit.`, 400);
   return validateProjectPath(input.path);
 }
 
@@ -61,13 +65,12 @@ export function findSymlinkEntries(bytes: Uint8Array): string[] {
     if (offset + 46 + nameLen > bytes.length) throw new AppError("VALIDATION_ERROR", "ZIP archive entry name is truncated.", 400);
     const name = new TextDecoder().decode(bytes.subarray(offset + 46, offset + 46 + nameLen));
     if (!name.endsWith("/") && uncompressedSize > ARCHIVE_LIMITS.maxFileBytes) {
-      throw new AppError("VALIDATION_ERROR", `Archive entry "${name}" exceeds the 2 MB per-file limit.`, 400);
+      throw new AppError("VALIDATION_ERROR", `Archive entry "${name}" exceeds the ${formatMb(ARCHIVE_LIMITS.maxFileBytes)} per-file limit.`, 400);
     }
     if (!name.endsWith("/")) {
       scanned += 1;
       totalUncompressed += uncompressedSize;
-      if (scanned > ARCHIVE_LIMITS.maxFiles) throw new AppError("VALIDATION_ERROR", `Archive contains more than ${ARCHIVE_LIMITS.maxFiles} files.`, 400);
-      if (totalUncompressed > ARCHIVE_LIMITS.maxTotalBytes) throw new AppError("VALIDATION_ERROR", "Archive expands beyond the 15 MB uncompressed limit.", 400);
+      if (totalUncompressed > ARCHIVE_LIMITS.maxTotalBytes) throw new AppError("VALIDATION_ERROR", `Archive expands beyond the ${formatMb(ARCHIVE_LIMITS.maxTotalBytes)} uncompressed limit.`, 400);
     }
     const platform = madeBy >> 8;
     const unixMode = externalAttrs >>> 16;
@@ -157,7 +160,7 @@ export function extractZipTemplate(base64: string): IngestedTemplate {
     throw new AppError("VALIDATION_ERROR", "ZIP upload is not valid base64.", 400);
   }
   if (bytes.byteLength === 0) throw new AppError("VALIDATION_ERROR", "ZIP upload is empty.", 400);
-  if (bytes.byteLength > ARCHIVE_LIMITS.maxZipBytes) throw new AppError("VALIDATION_ERROR", "ZIP archive exceeds the 5 MB compressed limit.", 413);
+  if (bytes.byteLength > ARCHIVE_LIMITS.maxZipBytes) throw new AppError("VALIDATION_ERROR", `ZIP archive exceeds the ${formatMb(ARCHIVE_LIMITS.maxZipBytes)} compressed limit.`, 413);
   const symlinks = findSymlinkEntries(bytes);
   if (symlinks.length > 0) throw new AppError("VALIDATION_ERROR", `Archive contains symlink entries (${symlinks.slice(0, 3).join(", ")}), which are rejected.`, 400);
 
@@ -172,12 +175,11 @@ export function extractZipTemplate(base64: string): IngestedTemplate {
   let total = 0;
   for (const [rawPath, content] of Object.entries(unzipped)) {
     if (rawPath.endsWith("/")) continue;
-    if (files.length >= ARCHIVE_LIMITS.maxFiles) throw new AppError("VALIDATION_ERROR", `Archive contains more than ${ARCHIVE_LIMITS.maxFiles} files.`, 400);
     const path = validateArchiveEntry({ path: rawPath, size: content.byteLength });
     if (seen.has(path)) throw new AppError("VALIDATION_ERROR", `Archive contains duplicate entry ${path}.`, 400);
     seen.add(path);
     total += content.byteLength;
-    if (total > ARCHIVE_LIMITS.maxTotalBytes) throw new AppError("VALIDATION_ERROR", "Archive expands beyond the 15 MB uncompressed limit.", 400);
+    if (total > ARCHIVE_LIMITS.maxTotalBytes) throw new AppError("VALIDATION_ERROR", `Archive expands beyond the ${formatMb(ARCHIVE_LIMITS.maxTotalBytes)} uncompressed limit.`, 400);
     if (content.includes(0) && isAllowedStaticBinary(path)) {
       // Preserve static binary assets (images/fonts/media) as data URIs in the
       // text file store so previews/templates keep them instead of dropping them.
@@ -275,7 +277,7 @@ export async function ingestGitHubRepo(url: string): Promise<IngestedTemplate> {
         throw new AppError("VALIDATION_ERROR", "Direct GitHub file URLs must point to an .html file.", 400);
       }
       if (info.size > ARCHIVE_LIMITS.maxFileBytes) {
-        throw new AppError("VALIDATION_ERROR", `File "${subpath}" exceeds the 2 MB limit.`, 400);
+        throw new AppError("VALIDATION_ERROR", `File "${subpath}" exceeds the ${formatMb(ARCHIVE_LIMITS.maxFileBytes)} limit.`, 400);
       }
       const html = assertTextFile("index.html", await readFile(targetFile));
       return { files: [{ path: "index.html", content: html }], indexHtml: html, source: "git" };
@@ -300,10 +302,9 @@ export async function ingestGitHubRepo(url: string): Promise<IngestedTemplate> {
           continue;
         }
         if (!info.isFile()) continue;
-        if (files.length >= ARCHIVE_LIMITS.maxFiles) throw new AppError("VALIDATION_ERROR", `Repository contains more than ${ARCHIVE_LIMITS.maxFiles} files.`, 400);
         const path = validateArchiveEntry({ path: relative(walkRoot, full).replace(/\\/g, "/"), size: info.size });
         total += info.size;
-        if (total > ARCHIVE_LIMITS.maxTotalBytes) throw new AppError("VALIDATION_ERROR", "Repository exceeds the 15 MB source limit.", 400);
+        if (total > ARCHIVE_LIMITS.maxTotalBytes) throw new AppError("VALIDATION_ERROR", `Repository exceeds the ${formatMb(ARCHIVE_LIMITS.maxTotalBytes)} source limit.`, 400);
         const bytes = await readFile(full);
         if (bytes.includes(0) && isAllowedStaticBinary(path)) {
           files.push({ path, content: binaryAsDataUri(path, bytes) });

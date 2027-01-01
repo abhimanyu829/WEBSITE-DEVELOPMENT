@@ -29,17 +29,16 @@ export const templateCreateSchema = z.object({
   thumbnail_url: z.string().trim().max(500).optional().or(z.literal("")),
   prompt_text: z.string().trim().max(4000).optional().default(""),
   tags: z.array(z.string().trim().min(1).max(24)).max(12).optional().default([]),
-  source_html: z.string().min(120).max(1_500_000).optional(),
-  source_zip_base64: z.string().min(16).max(8_000_000).optional(),
+  source_html: z.string().min(120).max(25_000_000).optional(),
+  source_zip_base64: z.string().min(16).max(140_000_000).optional(),
   source_git_url: z.string().url().max(500).optional(),
   files: z
     .array(
       z.object({
         path: z.string().min(1).max(240),
-        content: z.string().max(1_500_000),
+        content: z.string().max(25_000_000),
       }),
     )
-    .max(80)
     .optional(),
   is_published: z.boolean().optional().default(false),
   is_featured: z.boolean().optional().default(false),

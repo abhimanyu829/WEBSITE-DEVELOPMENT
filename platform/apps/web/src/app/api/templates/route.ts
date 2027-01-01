@@ -7,8 +7,8 @@ import { requestContext, logEvent } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
 
-// 5 MB ZIP expands to ~6.7 MB in base64 JSON; keep room for metadata while bounding memory.
-const TEMPLATE_UPLOAD_MAX_BYTES = 8 * 1024 * 1024;
+// Allow large admin ZIP template uploads (up to 100 MB compressed ≈ 133.4 MB base64 JSON).
+const TEMPLATE_UPLOAD_MAX_BYTES = 140 * 1024 * 1024;
 
 export async function GET(request: Request) {
   try {

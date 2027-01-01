@@ -37,8 +37,7 @@ export interface SandboxProvider {
   health(): Promise<{ ok: boolean; detail: string }>;
 }
 
-const MAX_HTML_BYTES = 1_500_000;
-const MAX_FILES = 80;
+const MAX_HTML_BYTES = 25_000_000;
 
 /**
  * Validates static HTML artifacts without executing untrusted code in the
@@ -51,7 +50,6 @@ export function validateStaticArtifact(files: SandboxFile[]): BuildResult {
   const issues: string[] = [];
   const log: string[] = [];
   if (files.length === 0) issues.push("Project has no files.");
-  if (files.length > MAX_FILES) issues.push(`Project has ${files.length} files; the limit is ${MAX_FILES}.`);
   const seen = new Set<string>();
   for (const file of files) {
     try {

@@ -110,11 +110,8 @@ export function AdminTemplates({ templates }: { templates: TemplateRow[] }) {
   async function onFile(file: File | undefined) {
     if (!file) return;
     const isZip = file.name.toLowerCase().endsWith(".zip") || file.type === "application/zip" || file.type === "application/x-zip-compressed";
+    const sizeLabel = file.size >= 1024 * 1024 ? `${(file.size / (1024 * 1024)).toFixed(2)} MB` : `${(file.size / 1024).toFixed(1)} KB`;
     if (isZip) {
-      if (file.size > 5 * 1024 * 1024) {
-        setError("ZIP archive is larger than the 5 MB compressed limit.");
-        return;
-      }
       const bytes = new Uint8Array(await file.arrayBuffer());
       setForm((prev) => ({
         ...prev,
@@ -123,11 +120,7 @@ export function AdminTemplates({ templates }: { templates: TemplateRow[] }) {
         source_git_url: "",
         title: prev.title || file.name.replace(/\.zip$/i, "").replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
       }));
-      setUploadedName(`${file.name} · ${(file.size / 1024).toFixed(1)} KB · ZIP (zip-slip, symlink, size and file-count guards applied)`);
-      return;
-    }
-    if (file.size > 1_500_000) {
-      setError("That file is larger than 1.5 MB. Trim unused assets or upload a ZIP under 5 MB.");
+      setUploadedName(`${file.name} · ${sizeLabel} · ZIP (zip-slip and symlink guards applied)`);
       return;
     }
     const text = await file.text();
@@ -138,7 +131,7 @@ export function AdminTemplates({ templates }: { templates: TemplateRow[] }) {
       source_git_url: "",
       title: prev.title || file.name.replace(/\.(html?|htm)$/i, "").replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
     }));
-    setUploadedName(`${file.name} · ${(file.size / 1024).toFixed(1)} KB`);
+    setUploadedName(`${file.name} · ${sizeLabel}`);
   }
 
   async function saveUpload() {
@@ -470,7 +463,7 @@ export function AdminTemplates({ templates }: { templates: TemplateRow[] }) {
                     style={{ padding: 9 }}
                   />
                   <span className="hint">
-                    {uploadedName ? `Loaded ${uploadedName}.` : "Self-contained .html (max 1.5 MB) or .zip (max 5 MB, 100 files, index.html at root; zip-slip and symlinks rejected). Use :root CSS variables and data-edit / data-section hooks so the Studio AI can edit precisely."}
+                    {uploadedName ? `Loaded ${uploadedName}.` : "Upload .html or .zip (index.html at root or inside a single folder; zip-slip and symlinks rejected). Use :root CSS variables and data-edit / data-section hooks so the Studio AI can edit precisely."}
                   </span>
                   <div className="field" style={{ marginTop: 6 }}>
                     <label htmlFor="tpl-git">…or import a public GitHub repository</label>
