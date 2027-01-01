@@ -3,6 +3,7 @@ import { getStore } from "@getlayers/db";
 import { featureFlagSchema } from "@getlayers/shared";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
+import { notifyGate2ConfigInvalidate } from "@/lib/studio/gate2-service";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,7 @@ export async function PUT(request: Request, ctx: Ctx) {
     const input = await readJson(request, featureFlagSchema);
     const store = getStore();
     const flag = await store.setFeatureFlag(key, input.enabled, input.description, auth.userId);
+    notifyGate2ConfigInvalidate("flag.updated");
     await store.writeAudit({
       org_id: null,
       actor_user_id: auth.userId,

@@ -4,6 +4,7 @@ import { getStore } from "@getlayers/db";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
 import { createModelPricingVersion } from "@/features/admin/control";
+import { notifyGate2ConfigInvalidate } from "@/lib/studio/gate2-service";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +42,7 @@ export async function POST(request: Request) {
       outputPricePerMtok: input.outputPricePerMtok,
       reason: input.reason,
     });
+    notifyGate2ConfigInvalidate("model.pricing");
     return jsonOk({ pricing }, 201);
   } catch (error) {
     return handleApiError(error);

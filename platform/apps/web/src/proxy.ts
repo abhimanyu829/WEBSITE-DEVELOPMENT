@@ -151,6 +151,13 @@ export default async function proxy(request: NextRequest, event: NextFetchEvent)
   requestHeaders.set("x-request-method", request.method);
   const forwardedRequest = new NextRequest(request, { headers: requestHeaders });
 
+  // Gate 2 internal S2S control-plane routes self-authenticate with protocol
+  // version + timestamp + HMAC over the raw body. They must never depend on a
+  // Clerk browser session; every route handler fails closed on HMAC failure.
+  if (request.nextUrl.pathname.startsWith("/api/internal/gate2/")) {
+    return NextResponse.next({ request: { headers: requestHeaders } });
+  }
+
   // No Clerk configured => no OAuth session is possible => protected routes always fail closed.
   // Admin surfaces always render 404 (never a redirect) so their existence is not revealed.
   if (!clerkEnabled && isAdminSurfacePath(request.nextUrl.pathname)) {

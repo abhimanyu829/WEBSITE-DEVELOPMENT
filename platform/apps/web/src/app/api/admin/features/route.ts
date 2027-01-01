@@ -2,6 +2,7 @@ import { requireAdminTotpSession } from "@/lib/auth";
 import { z } from "zod";
 import { requireElevatedAdmin, requirePlatformAdmin } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
+import { notifyGate2ConfigInvalidate } from "@/lib/studio/gate2-service";
 import {
   deleteFeatureOverride,
   listEffectiveEntitlementsForOrg,
@@ -141,6 +142,7 @@ export async function POST(request: Request) {
         expiresAt: input.expiresAt ?? null,
         reason: input.reason,
       });
+      notifyGate2ConfigInvalidate("feature.override");
       return jsonOk({ override }, 201);
     }
     if (input.action === "update_definition") {
@@ -155,12 +157,14 @@ export async function POST(request: Request) {
         ...(input.description !== undefined ? { description: input.description } : {}),
         reason: input.reason,
       });
+      notifyGate2ConfigInvalidate("feature.definition");
       return jsonOk({ definition });
     }
     if (input.action === "snapshot") {
       const auth = await requirePlatformAdmin();
     await requireAdminTotpSession();
       const snapshot = await snapshotFeaturePolicy({ actorUserId: auth.userId, featureKey: input.featureKey, note: input.note, reason: input.reason });
+      notifyGate2ConfigInvalidate("feature.snapshot");
       return jsonOk({ snapshot }, 201);
     }
     if (input.action === "set_rollout") {
@@ -176,12 +180,14 @@ export async function POST(request: Request) {
         ...(input.rolloutPct !== undefined ? { rolloutPct: input.rolloutPct } : {}),
         reason: input.reason,
       });
+      notifyGate2ConfigInvalidate("feature.rollout");
       return jsonOk({ rollout });
     }
     // Destructive actions: delete override and revoke feature require elevated permission.
     const elevated = await requireElevatedAdmin();
     if (input.action === "delete_override") {
       await deleteFeatureOverride({ actorUserId: elevated.userId, scope: input.scope, overrideId: input.overrideId, reason: input.reason });
+      notifyGate2ConfigInvalidate("feature.override_deleted");
       return jsonOk({ deleted: true });
     }
     const revocation = await revokeFeatureForUser({
@@ -191,6 +197,7 @@ export async function POST(request: Request) {
       featureKey: input.featureKey,
       reason: input.reason,
     });
+    notifyGate2ConfigInvalidate("feature.revoked");
     return jsonOk({ revocation }, 201);
   } catch (error) {
     return handleApiError(error);

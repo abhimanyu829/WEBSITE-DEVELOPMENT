@@ -1,0 +1,167 @@
+{
+  "generatedAt": "2027-01-01",
+  "scope": "Gate 2 — Pro Editor microservice blueprint (additive; uncommitted)",
+  "repositories": {
+    "abhibhi-web": "C:/Users/Abhimanyu/Desktop/abhibhi-web--services-interface (HEAD 161797c)",
+    "abhibhi-deerflow": "C:/Users/Abhimanyu/Desktop/abhibhi-deerflow (HEAD 700566c)"
+  },
+  "commands": [
+    {
+      "command": "corepack pnpm --filter @getlayers/web check-types",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "tsc --noEmit exited 0"
+    },
+    {
+      "command": "corepack pnpm --filter @getlayers/web lint",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "eslint src e2e --max-warnings=0 exited 0"
+    },
+    {
+      "command": "node platform/scripts/security-invariants.mjs",
+      "workingDirectory": "repo root",
+      "result": "PASS",
+      "summary": "1104 source files checked; env isolation + zero-any + RLS ENABLE/FORCE gates green"
+    },
+    {
+      "command": "node packages/db/scripts/check-rls.mjs",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "344 public tables, all with explicit ENABLE + FORCE row level security"
+    },
+    {
+      "command": "node platform/scripts/check-gate2-boundary.mjs",
+      "workingDirectory": "repo root",
+      "result": "PASS",
+      "summary": "11 Gate 2 files, internal routes, admin hooks, migrations, errors and env template verified"
+    },
+    {
+      "command": "corepack pnpm --filter @getlayers/web exec vitest run src/lib/studio/__tests__/gate2-handoff.test.ts src/features/__tests__/gate2-routes.test.ts",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "2 test files passed, 16 tests passed (JWT mint/verify/expiry, HMAC protocol/skew/rotation, path policy, template isolation, replay, IDOR, plan/kill-switch, sync, usage idempotency)"
+    },
+    {
+      "command": "corepack pnpm --filter @getlayers/web exec vitest run src/features/__tests__/plan-catalog.test.ts",
+      "workingDirectory": "platform",
+      "result": "PASS",
+      "summary": "1 test file passed, 3 tests passed (run alone to avoid pre-existing shared .data store race)"
+    },
+    {
+      "command": "corepack pnpm --filter @getlayers/web exec vitest run --exclude '**/plan-catalog.test.ts'",
+      "workingDirectory": "platform",
+      "result": "PRE-EXISTING_FAILURES",
+      "summary": "40 test files passed, 9 failed (19 tests); failures reproduce in isolation and are caused by post-TOTP-baseline commits a5a7445 (strict selected-model-only routing removed default model + fallback), edb5252/694e452 (tool list/limits), and 0e51a13/8f12e4d (billing mobile OTP gate). None touch Gate 2 files; Gate 2 tests pass."
+    },
+    {
+      "command": "uv run --project backend pytest backend/tests/test_abhibhi_gate2.py backend/tests/test_harness_boundary.py -q",
+      "workingDirectory": "abhibhi-deerflow",
+      "result": "PASS",
+      "summary": "41 tests passed (37 Gate 2 + 4 harness boundary). Gate 2 suite includes handoff route cookie pinning/replay, config-invalidate HMAC, middleware cookie-only enforcement/public surface, model allowlist/no-fallback, workspace traversal/symlink/sensitive rejection, delta sync, usage emitter, S2S client."
+    },
+    {
+      "command": "uv run --project backend pytest backend/tests/test_harness_boundary.py -q",
+      "workingDirectory": "abhibhi-deerflow",
+      "result": "PASS",
+      "summary": "4 tests passed (protected harness boundary unchanged)"
+    },
+    {
+      "command": "uv run --project backend ruff check backend/app/gateway/abhibhi backend/app/gateway/routers/abhibhi_gate.py backend/app/gateway/auth_middleware.py backend/app/gateway/app.py backend/app/gateway/routers/models.py backend/app/gateway/services.py backend/app/gateway/deps.py backend/tests/test_abhibhi_gate2.py",
+      "workingDirectory": "abhibhi-deerflow",
+      "result": "PASS",
+      "summary": "All checks passed"
+    },
+    {
+      "command": "corepack pnpm typecheck",
+      "workingDirectory": "abhibhi-deerflow/frontend",
+      "result": "PASS",
+      "summary": "tsc --noEmit exited 0"
+    },
+    {
+      "command": "corepack pnpm lint",
+      "workingDirectory": "abhibhi-deerflow/frontend",
+      "result": "PASS",
+      "summary": "eslint . --ext .ts,.tsx exited 0"
+    },
+    {
+      "command": "corepack pnpm build && corepack pnpm search:index",
+      "workingDirectory": "abhibhi-deerflow/frontend",
+      "result": "PASS",
+      "summary": "Next.js 16.4.5 production build completed (Proxy compiled, all routes generated); pagefind indexed 155 HTML files. (The build script's trailing bare pnpm invocation failed because pnpm is not on PATH; search:index was then run directly with corepack pnpm and succeeded.)"
+    }
+  ],
+  "protectedAreasUnchanged": {
+    "deerflow": [
+      "backend/packages/harness/deerflow/**",
+      "backend/packages/extension-api/**",
+      "skills/public/**",
+      "backend/app/channels/**",
+      "backend/app/gateway/csrf_middleware.py",
+      "backend/app/gateway/secret_masking.py",
+      "backend/tests/test_harness_boundary.py"
+    ],
+    "web": [
+      "Gate 1 Studio agent/editor logic",
+      "Admin Panel UI",
+      "Phase 44 allowlist / Admin TOTP Gate",
+      "Billing/Stripe/Vobiz/Clerk/Resend/MCP",
+      "existing Supabase tables/RLS",
+      "admin source template tables"
+    ],
+    "note": "Gate 2 is additive; only new migration 4740_gate2.sql adds four RLS ENABLE+FORCE gate2_* tables. Untouched protected files verified by git status and test_harness_boundary.py."
+  },
+  "e2eChecklist": {
+    "1_no_direct_access_bypass": {
+      "status": "local_tests_pass_live_not_run",
+      "coverage": "backend test_gate2_middleware_requires_pinned_cookie_and_no_fallback + test_gate2_public_surface_is_strict; web route tests assert protocol/HMAC gates. Live check against Cloudflare Tunnel not run (requires deployment)."
+    },
+    "2_replay_rejection": {
+      "status": "local_tests_pass_live_not_run",
+      "coverage": "web route test consumes jti once; rejects replay and expired JWT; backend handoff route test replays same token -> 401 AUTH_JTI_ALREADY_CONSUMED with no Set-Cookie. Live against Supabase migration not run."
+    },
+    "3_workspace_isolation": {
+      "status": "local_tests_pass_live_not_run",
+      "coverage": "backend test_workspace_isolation_and_symlink_skip + import rejection tests; path tuple isolation and sensitive/symlink filtering."
+    },
+    "4_cross_project_idor": {
+      "status": "local_tests_pass_live_not_run",
+      "coverage": "web route tests deny cross-user/cross-project reads with PROJECT_NOT_OWNED; backend synthetic identity derivation proof test."
+    },
+    "5_admin_control_and_invalidation": {
+      "status": "local_tests_pass_live_not_run",
+      "coverage": "web route tests enforce plan/kill switch/flags; backend config-invalidate HMAC route test + model allowlist/no-fallback tests. Live Admin Panel -> DeerFlow push not run."
+    },
+    "6_full_handoff_round_trip": {
+      "status": "local_tests_pass_live_not_run",
+      "coverage": "backend handoff route test verifies JWT -> consume -> config -> export -> import -> HttpOnly/Secure/SameSite=Strict pinned cookie -> 302 redirect and legacy cookie deletion; web JWT/S2S/route tests cover control-plane side. Full live round-trip requires real Supabase, Clerk, Cloudflare Tunnel and paired 32-byte secrets."
+    }
+  },
+  "residualLiveVerificationRequired": [
+    "Apply platform/supabase/migrations/4740_gate2.sql (and mirror) to live Supabase and confirm all four gate2_* tables have RLS ENABLED+FORCED and service-role-only grants.",
+    "Deploy deploy/abhibhi bundle behind the Cloudflare Tunnel, verify only 127.0.0.1:2026 is published and gateway:8001/frontend:3000 are unreachable externally.",
+    "Run live E2E checks 1-6 with real Clerk login, Pro-plan org, paired >=32-byte secrets, and Admin Panel model/flag save -> cache invalidation <5s.",
+    "Verify no plaintext JWT/cookie/secret appears in production logs.",
+    "Rotate secrets via *_PREVIOUS and confirm handoff/session window continuity."
+  ],
+  "preExistingFullSuiteFailures": {
+    "reason": "abhibhi-web HEAD 161797c contains post-TOTP-baseline commits not part of Gate 2; full suite has 9 failing files (19 tests) that reproduce in isolation.",
+    "commits": [
+      "a5a7445 (strict selected-model-only routing; removed default model fallback and custom-provider fallback; removed run_terminal from tool list)",
+      "edb5252 (prompt/limit trimming and regression tests expecting new behavior)",
+      "0e51a13 + 8f12e4d (billing mobile OTP gate requires phone verification)"
+    ],
+    "affectedFiles": [
+      "src/features/__tests__/studio-engine-bff.test.ts",
+      "src/features/__tests__/studio-security-fixes.test.ts",
+      "src/features/__tests__/studio-phases-45-52.test.ts",
+      "src/features/__tests__/studio-diagnostic-acceptance.test.ts",
+      "src/features/__tests__/editor-surfaces-working.test.ts",
+      "src/features/__tests__/custom-model-providers.test.ts",
+      "src/features/__tests__/billing-invoice.test.ts",
+      "tests/e2e/workflows/billing-invoices.spec.ts",
+      "tests/e2e/workflows/studio-phases-45-52.spec.ts"
+    ],
+    "gate2Impact": "None; Gate 2 did not modify these files or the Gate 1 Studio agent/editor logic per scope constraints."
+  }
+}

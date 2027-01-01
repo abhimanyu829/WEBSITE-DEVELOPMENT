@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { History, Loader2, LogOut, Play, Plus, RefreshCw, RotateCcw, ShieldCheck, UserRound } from "lucide-react";
 import { apiRequest } from "@/lib/api-client";
+import { Gate2LaunchButton } from "./Gate2LaunchButton";
 
 interface SessionStatus {
   id: string;
@@ -91,6 +92,7 @@ export function StudioToolbar({ projectId, projectName, sessionId, modelLabel, p
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => void undoLastChange()} disabled={busy !== null} title="Undo the latest committed revision via a new rollback changeset"><RotateCcw size={13} /> Undo</button>
           <Link href={`/studio/editor/${projectId}/history`} className="btn btn-ghost btn-sm"><History size={13} /> Redo / history</Link>
           <Link href={`/studio/editor/${projectId}/preview`} className="btn btn-ghost btn-sm"><Play size={13} /> Preview</Link>
+          <Gate2LaunchButton projectId={projectId} />
           <Link href={`/studio/editor/${projectId}/deployments`} className="btn btn-ghost btn-sm">Deploy</Link>
           <Link href={`/studio/editor/${projectId}/security`} className="btn btn-ghost btn-sm"><ShieldCheck size={13} /> Security</Link>
           <Link href="/dashboard/settings" className="btn btn-ghost btn-sm" aria-label="Account controls"><UserRound size={13} /> Account</Link>
