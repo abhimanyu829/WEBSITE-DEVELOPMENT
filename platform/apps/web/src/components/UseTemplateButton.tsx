@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowUpRight, Loader2, Sparkles } from "lucide-react";
+import { openProjectWithGate2Fallback } from "@/lib/studio/open-project-editor";
 
 export function UseTemplateButton({ templateId, templateSlug, label = "Use this template", className = "btn btn-primary btn-lg" }: { templateId: string; templateSlug: string; label?: string; className?: string }) {
   const router = useRouter();
@@ -34,7 +35,7 @@ export function UseTemplateButton({ templateId, templateSlug, label = "Use this 
         return;
       }
       const projectId = json?.data?.project?.id;
-      if (projectId) router.push(`/studio/${projectId}`);
+      if (projectId) await openProjectWithGate2Fallback(projectId, (path) => router.push(path));
       else {
         setError("Project was created but no ID was returned.");
         setBusy(false);

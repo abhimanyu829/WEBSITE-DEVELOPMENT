@@ -7,6 +7,7 @@ import { formatRelativeTime } from "@getlayers/ui";
 import { FEATURE_LABELS, getPlan, isAppError, type AuditLogRow, type FeatureKey, type ProjectRow, type TemplateRow } from "@getlayers/shared";
 import { getAuthContext } from "@/lib/auth";
 import { PlatformAdminOnly } from "@/components/platform-admin-only";
+import { OpenProjectStudioButton } from "@/components/studio/OpenProjectStudioButton";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Dashboard" };
@@ -169,9 +170,7 @@ export default async function DashboardPage() {
                   </p>
                   <div className="project-actions">
                     {!archived && (
-                      <Link href={`/studio/${project.id}`} className="btn btn-primary btn-sm">
-                        Open Studio <ArrowUpRight size={14} />
-                      </Link>
+                      <OpenProjectStudioButton projectId={project.id} />
                     )}
                     {project.deployed_url && (
                       <a href={project.deployed_url} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">

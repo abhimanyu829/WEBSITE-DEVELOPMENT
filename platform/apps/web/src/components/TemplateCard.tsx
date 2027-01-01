@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowUpRight, Heart, Loader2 } from "lucide-react";
 import type { PublicTemplate } from "@getlayers/shared";
+import { openProjectWithGate2Fallback } from "@/lib/studio/open-project-editor";
 
 function baseLikes(slug: string): number {
   let sum = 0;
@@ -67,7 +68,7 @@ export function TemplateCard({ template, priority = false }: { template: PublicT
         return;
       }
       const projectId = json?.data?.project?.id;
-      if (projectId) router.push(`/studio/${projectId}`);
+      if (projectId) await openProjectWithGate2Fallback(projectId, (path) => router.push(path));
       else setBusy(false);
     } catch {
       setError("Network error. Check your connection and try again.");
