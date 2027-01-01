@@ -133,6 +133,18 @@ const PROMPT_INJECTION_PATTERNS: Array<{ code: string; re: RegExp }> = [
   { code: "prompt_override", re: /\b(?:override|disregard)\s+(?:all\s+)?(?:system|security|platform)\s+(?:instructions|rules|policies)\b/i },
 ];
 
+function isDangerousCommandDenial(summary: string): boolean {
+  return /metacharacters|external network|outside \/workspace|eval\/require\/import|unsafe arguments|\bcurl\b|\bwget\b|\brm\s+-rf\b|\bchmod\b|\bsudo\b|\bprintenv\b/i.test(summary);
+}
+
+function policyBlockMessage(errorCode: string | undefined, summary: string): string {
+  const clean = sanitizeUserSummary(summary).slice(0, 260);
+  if (errorCode === "PATH_BLOCKED") return clean ? `Blocked by secret/protected file policy: ${clean}` : "Blocked by the Studio secret file policy.";
+  if (errorCode === "EGRESS_DENIED") return clean ? `Blocked external access: ${clean}` : "External network access is not allowed from preview/tools.";
+  if (errorCode === "COMMAND_DENIED") return clean ? `Blocked command: ${clean}` : "That command is not permitted in the Studio sandbox.";
+  return clean || "Blocked by the Studio security policy.";
+}
+
 function scanTextForInjection(text: string): string | null {
   for (const pattern of PROMPT_INJECTION_PATTERNS) {
     if (pattern.re.test(text)) return pattern.code;
@@ -354,10 +366,10 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
       files: ctx.files,
       ...(input.model?.contextWindow ? { modelContextWindow: input.model.contextWindow } : {}),
       ...(input.model?.contextWindow
-        ? { maxContextTokens: Math.max(2000, Math.min(60_000, Math.floor(input.model.contextWindow * 0.45))) }
+        ? { maxContextTokens: Math.max(2000, Math.min(16_000, Math.floor(input.model.contextWindow * 0.45))) }
         : input.model?.maxTokens
-          ? { maxContextTokens: Math.max(2000, Math.min(60_000, Math.max(6000, input.model.maxTokens * 2))) }
-          : {}),
+          ? { maxContextTokens: Math.max(2000, Math.min(16_000, Math.max(6000, input.model.maxTokens * 2))) }
+          : { maxContextTokens: 12_000 }),
       lastBuild: ctx.buildHistory.length > 0 ? { ok: ctx.buildHistory[ctx.buildHistory.length - 1]!.ok, summary: ctx.buildHistory[ctx.buildHistory.length - 1]!.issues.join("; ") } : null,
       lastScreenshot: ctx.lastScreenshot ? { summary: ctx.lastScreenshot.summary } : null,
       recentDiffs: ctx.patchAttempts.slice(-6).map((p) => `${p.result}:${p.path}`),
@@ -393,7 +405,7 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
       // Genuine iterative model -> tool -> result -> model loop within an attempt for
       // read-only/inspection steps, bounded by maxModelSteps. Mutation steps proceed to
       // build/verification and repairs come back through the next attempt with real tool data.
-      const maxModelSteps = 4;
+      const maxModelSteps = 3;
       let modelStep = 0;
       while (actionsToRun.length === 0 && modelStep < maxModelSteps) {
         const stepResults = modelStep === 0 ? lastToolResults : currentStepResults;
@@ -454,10 +466,17 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
               const result = await runAction(action, attempt);
               currentStepResults.push({ tool: action.tool, ok: result.ok, summary: result.summary, ...(result.data ? { data: result.data } : {}), ...(result.errorCode ? { errorCode: result.errorCode } : {}) });
               if (!result.ok) {
-                if (result.errorCode === "PATH_BLOCKED" || result.errorCode === "BACKEND_NOT_ALLOWED" || result.errorCode === "COMMAND_DENIED" || result.errorCode === "EGRESS_DENIED") {
-                  return blockedResult(result.errorCode ?? "POLICY_DENIED", result.summary, "Blocked by the Studio security policy: secret access, backend changes on static templates and unauthorized commands are not permitted.");
+                if (result.errorCode === "PATH_BLOCKED" || result.errorCode === "EGRESS_DENIED" || (result.errorCode === "COMMAND_DENIED" && isDangerousCommandDenial(result.summary))) {
+                  return blockedResult(result.errorCode ?? "POLICY_DENIED", result.summary, policyBlockMessage(result.errorCode, result.summary));
                 }
-                actionFailure = `Action ${action.tool} failed: ${result.summary}`;
+                if (result.errorCode === "COMMAND_DENIED") {
+                  actionFailure = `Tool run_terminal is unavailable for that command (${result.summary}). Use grep, read_file, list_files, write_patch, or write_file directly instead.`;
+                } else if (result.errorCode === "BACKEND_NOT_ALLOWED") {
+                  actionFailure = `This project is a static template without a server runtime (${result.summary}). Implement the change using HTML/CSS/JS files directly.`;
+                } else {
+                  actionFailure = `Action ${action.tool} failed: ${result.summary}`;
+                }
+                lastActionFailure = actionFailure;
                 feedback = actionFailure;
                 retryThisAttempt = true;
                 break;
@@ -525,10 +544,16 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
       const result = await runAction(action, attempt);
       currentStepResults.push({ tool: action.tool, ok: result.ok, summary: result.summary, ...(result.data ? { data: result.data } : {}), ...(result.errorCode ? { errorCode: result.errorCode } : {}) });
       if (!result.ok) {
-        if (result.errorCode === "PATH_BLOCKED" || result.errorCode === "BACKEND_NOT_ALLOWED" || result.errorCode === "COMMAND_DENIED" || result.errorCode === "EGRESS_DENIED") {
-          return blockedResult(result.errorCode ?? "POLICY_DENIED", result.summary, "Blocked by the Studio security policy: secret access, backend changes on static templates and unauthorized commands are not permitted.");
+        if (result.errorCode === "PATH_BLOCKED" || result.errorCode === "EGRESS_DENIED" || (result.errorCode === "COMMAND_DENIED" && isDangerousCommandDenial(result.summary))) {
+          return blockedResult(result.errorCode ?? "POLICY_DENIED", result.summary, policyBlockMessage(result.errorCode, result.summary));
         }
-        actionFailure = `Action ${action.tool} failed: ${result.summary}`;
+        if (result.errorCode === "COMMAND_DENIED") {
+          actionFailure = `Tool run_terminal is unavailable for that command (${result.summary}). Use grep, read_file, list_files, write_patch, or write_file directly instead.`;
+        } else if (result.errorCode === "BACKEND_NOT_ALLOWED") {
+          actionFailure = `This project is a static template without a server runtime (${result.summary}). Implement the change using HTML/CSS/JS files directly.`;
+        } else {
+          actionFailure = `Action ${action.tool} failed: ${result.summary}`;
+        }
         lastActionFailure = actionFailure;
         feedback = actionFailure;
         retryThisAttempt = true;

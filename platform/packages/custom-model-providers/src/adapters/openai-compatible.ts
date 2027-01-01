@@ -11,8 +11,8 @@ import type {
   FetchLike,
 } from "../types";
 
-const DEFAULT_TIMEOUT_MS = 60_000;
-const DEFAULT_MAX_RETRIES = 2;
+const DEFAULT_TIMEOUT_MS = 35_000;
+const DEFAULT_MAX_RETRIES = 1;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 
 const CORE_ENV_ALLOWED_HOSTS: Readonly<Record<string, readonly string[]>> = {
