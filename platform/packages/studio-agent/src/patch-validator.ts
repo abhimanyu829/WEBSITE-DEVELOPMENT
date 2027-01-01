@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { validateProjectPath } from "@getlayers/shared";
 import { isSensitivePath, type ProjectFile } from "@getlayers/studio-code-intel";
 
-export const MAX_PATCH_BYTES = 4096;
-export const MAX_WRITE_FILE_EXISTING_BYTES = 16 * 1024;
-export const MAX_WRITE_FILE_CONTENT_BYTES = 120 * 1024;
+export const MAX_PATCH_BYTES = Number.POSITIVE_INFINITY;
+export const MAX_WRITE_FILE_EXISTING_BYTES = Number.POSITIVE_INFINITY;
+export const MAX_WRITE_FILE_CONTENT_BYTES = Number.POSITIVE_INFINITY;
 
 export type PatchErrorCode =
   | "PATH_INVALID"
@@ -73,9 +73,9 @@ export interface ValidatePatchInput {
 }
 
 /**
- * Validates a focused search/replace patch for small models:
- * path policy + secret denial, 4 KB patch size cap, exact-once occurrence
- * validation and mandatory read-before-write enforcement.
+ * Validates a search/replace patch inside the user's isolated workspace copy:
+ * path policy + secret denial, exact-once occurrence validation, optional
+ * caller-supplied byte cap, and mandatory read-before-write enforcement.
  */
 export function validatePatch(input: ValidatePatchInput): PatchValidation {
   const pathResult = validatePatchPath(input.path);
@@ -84,11 +84,11 @@ export function validatePatch(input: ValidatePatchInput): PatchValidation {
   const search = String(input.search ?? "");
   const replace = String(input.replace ?? "");
   if (!search) return { ok: false, code: "PATCH_EMPTY", message: "Patch search text must not be empty.", path };
-  const maxBytes = typeof input.maxBytes === "number" && Number.isFinite(input.maxBytes)
-    ? Math.max(1, Math.min(MAX_PATCH_BYTES, Math.trunc(input.maxBytes)))
-    : MAX_PATCH_BYTES;
-  if (Buffer.byteLength(search) > maxBytes || Buffer.byteLength(replace) > maxBytes) {
-    return { ok: false, code: "PATCH_TOO_LARGE", message: `Patch exceeds the ${maxBytes} byte limit; split it into smaller patches.`, path };
+  if (typeof input.maxBytes === "number" && Number.isFinite(input.maxBytes)) {
+    const maxBytes = Math.max(1, Math.trunc(input.maxBytes));
+    if (Buffer.byteLength(search) > maxBytes || Buffer.byteLength(replace) > maxBytes) {
+      return { ok: false, code: "PATCH_TOO_LARGE", message: `Patch exceeds the ${maxBytes} byte limit; split it into smaller patches.`, path };
+    }
   }
   if (input.requireRead !== false && input.readPaths && !input.readPaths.has(path)) {
     return { ok: false, code: "READ_BEFORE_WRITE_REQUIRED", message: `Read ${path} with read_file or grep before patching it.`, path };
@@ -133,19 +133,27 @@ export function validateWriteFile(input: {
   readPaths?: ReadonlySet<string>;
   path: string;
   content: string;
+  maxContentBytes?: number | undefined;
+  maxExistingBytes?: number | undefined;
   requireRead?: boolean | undefined;
 }): PatchValidation {
   const pathResult = validatePatchPath(input.path);
   if (!pathResult.ok || !pathResult.path) return { ok: false, code: pathResult.code ?? "PATH_INVALID", message: pathResult.message ?? "Invalid project path." };
   const path = pathResult.path;
   const content = String(input.content ?? "");
-  if (Buffer.byteLength(content) > MAX_WRITE_FILE_CONTENT_BYTES) {
-    return { ok: false, code: "WRITE_FILE_TOO_LARGE", message: `File content exceeds ${MAX_WRITE_FILE_CONTENT_BYTES} bytes.`, path };
+  if (typeof input.maxContentBytes === "number" && Number.isFinite(input.maxContentBytes)) {
+    const maxContentBytes = Math.max(1, Math.trunc(input.maxContentBytes));
+    if (Buffer.byteLength(content) > maxContentBytes) {
+      return { ok: false, code: "WRITE_FILE_TOO_LARGE", message: `File content exceeds ${maxContentBytes} bytes.`, path };
+    }
   }
   const existing = input.files.find((f) => f.path === path);
   if (existing) {
-    if (Buffer.byteLength(existing.content) >= MAX_WRITE_FILE_EXISTING_BYTES) {
-      return { ok: false, code: "WRITE_FILE_TOO_LARGE", message: `write_file is limited to files under 16 KB. Use write_patch for ${path}.`, path };
+    if (typeof input.maxExistingBytes === "number" && Number.isFinite(input.maxExistingBytes)) {
+      const maxExistingBytes = Math.max(1, Math.trunc(input.maxExistingBytes));
+      if (Buffer.byteLength(existing.content) >= maxExistingBytes) {
+        return { ok: false, code: "WRITE_FILE_TOO_LARGE", message: `write_file is limited to files under ${Math.round(maxExistingBytes / 1024)} KB. Use write_patch for ${path}.`, path };
+      }
     }
     if (input.requireRead !== false && input.readPaths && !input.readPaths.has(path)) {
       return { ok: false, code: "READ_BEFORE_WRITE_REQUIRED", message: `Read ${path} before rewriting it.`, path };

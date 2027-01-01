@@ -187,6 +187,14 @@ function isExplanationRequest(prompt: string): boolean {
   return explanation && !mutation;
 }
 
+function isConversationalMessage(prompt: string): boolean {
+  const text = String(prompt ?? "").trim().toLowerCase();
+  if (!text || text.length > 80) return false;
+  const mutation = /\b(change|update|add|create|remove|delete|fix|rename|replace|move|make|style|design|build|implement|insert|hide|show|set|edit|modify|rewrite)\b/.test(text);
+  if (mutation) return false;
+  return /^(?:h+i+|hey+|hello+|yo+|sup|good\s+(?:morning|afternoon|evening)|thanks?(?:\s+you)?|ok(?:ay)?|cool|nice|great|help|who\s+are\s+you|what\s+can\s+you\s+do|how\s+are\s+you)[\s!.?]*$/i.test(text);
+}
+
 function isHonestNoOpSummary(summary: string): boolean {
   return /\b(already exists|already present|already interactive|no changes were|no file changes|no edit was (?:needed|required)|nothing to change|not needed|is already)\b/i.test(summary);
 }
@@ -215,7 +223,9 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
   const classification = classifyStudioTask(input.prompt);
   const taskType = classification.taskType;
   const projectType = input.projectType ?? "static-html";
-  const allowedBackend = input.allowedBackend ?? (["next", "node", "vite"].includes(projectType) || initialFiles.some((f) => f.path.startsWith("app/") || f.path.startsWith("pages/") || f.path === "server.ts" || f.path === "server.js"));
+  // Grant full CRUD + full-stack editing inside the user's isolated workspace fork by default.
+  // Admin-uploaded source templates are never mutated by user workspace edits.
+  const allowedBackend = input.allowedBackend ?? true;
   const stages: StudioStageRecord[] = [];
   const toolCalls: Array<Record<string, unknown>> = [];
   const editAttempts: Array<Record<string, unknown>> = [];
@@ -355,6 +365,7 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
   let gracefulRefusal = false;
   let verificationOptions = baseOptions;
   let completed = false;
+  let chatReply: string | null = null;
   let honestFailure: string | null = null;
   let lastActionFailure: string | null = null;
   const maxAttempts = Math.max(1, Math.min(3, input.maxAttempts ?? 3));
@@ -405,7 +416,7 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
       // Genuine iterative model -> tool -> result -> model loop within an attempt for
       // read-only/inspection steps, bounded by maxModelSteps. Mutation steps proceed to
       // build/verification and repairs come back through the next attempt with real tool data.
-      const maxModelSteps = 3;
+      const maxModelSteps = 6;
       let modelStep = 0;
       while (actionsToRun.length === 0 && modelStep < maxModelSteps) {
         const stepResults = modelStep === 0 ? lastToolResults : currentStepResults;
@@ -439,6 +450,7 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
           }
           const raw = error instanceof Error ? error.message : "Model planner failed.";
           feedback = /provider|sandbox|returned \d{3}/i.test(raw) ? "Model planner was temporarily unavailable. Retry." : raw.slice(0, 400);
+          lastActionFailure = feedback;
           await setStage("retrying", "failed", feedback);
           parseRetry = true;
           break;
@@ -450,6 +462,10 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
           } catch (parseError) {
             if (plannerOutput.toolCalls && plannerOutput.toolCalls.length > 0) {
               parsed = parseSmallModelResponse(nativeCallsToProtocolText(plannerOutput.toolCalls, "Planned Studio edit."));
+            } else if ((isConversationalMessage(input.prompt) || isExplanationRequest(input.prompt)) && plannerOutput.text.trim().length > 0) {
+              chatReply = sanitizeUserSummary(plannerOutput.text.trim());
+              completed = true;
+              break;
             } else {
               throw parseError;
             }
@@ -459,6 +475,11 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
           }
           planSummary = parsed.summary || planSummary;
           const candidate = parsed.actions;
+          if (candidate.length === 0 && (isConversationalMessage(input.prompt) || isExplanationRequest(input.prompt) || isHonestNoOpSummary(planSummary))) {
+            chatReply = sanitizeUserSummary(planSummary || "How can I help you update this template?");
+            completed = true;
+            break;
+          }
           const mutates = candidate.some((action) => action.tool === "write_patch" || action.tool === "write_file" || action.tool === "delete_file");
           if (!mutates && candidate.length > 0) {
             const stepStarted = currentStepResults.length;
@@ -495,12 +516,14 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
           break;
         } catch (error) {
           feedback = retryFeedbackForError(error);
+          lastActionFailure = feedback;
           await recordTool({ tool: "protocol_parse", ok: false, errorCode: error instanceof SmallModelProtocolError ? error.code : "PROTOCOL_ERROR", summary: feedback, attempt });
           await setStage("retrying", "completed", `Model protocol retry: ${feedback}`);
           parseRetry = true;
           break;
         }
       }
+      if (chatReply !== null && completed) break;
       if (parseRetry) continue;
       if (retryThisAttempt) continue;
       if (actionsToRun.length === 0 && (baseOptions.expectedTexts.length > 0 || baseOptions.expectDarkBackground || baseOptions.expectAbout)) {
@@ -620,6 +643,34 @@ export async function runStudioAgentEdit(input: StudioAgentInput): Promise<Studi
   }
 
   // Finalize
+  if (chatReply !== null && completed) {
+    const verification = emptyVerification("Not applicable for chat/no-op response.");
+    verification.ok = true;
+    verification.buildOk = true;
+    verification.skipped = true;
+    verification.failedReasons = [];
+    await setStage("verifying", "skipped", "No file changes needed.");
+    await setStage("completed", "completed", "Responded without modifying files.");
+    const summary = sanitizeUserSummary(chatReply);
+    await safeHook(input.onRunUpdate ? () => input.onRunUpdate!({ status: "succeeded", summary, verification, token_usage: tokenUsage }) : undefined);
+    return {
+      status: "succeeded",
+      taskType,
+      summary,
+      userMessage: summary,
+      changed: [],
+      files: ctx.files,
+      verification,
+      stages,
+      toolCalls,
+      plan: latestPlan,
+      tokenUsage,
+      recovered,
+      editAttempts,
+      screenshotRefs: [],
+    };
+  }
+
   if (gracefulRefusal && completed) {
     const verification = emptyVerification("Not applicable for this request.");
     verification.ok = true;

@@ -43,7 +43,7 @@ function formaFiles(): ProjectFile[] {
 const NOOP_BUILD = async (files: ProjectFile[]) => validateStaticArtifact(files);
 
 describe("patch validator and deterministic tool security", () => {
-  it("enforces exact_once, patch size cap, path/secret policy and read-before-write", () => {
+  it("enforces exact_once, optional caller byte cap, path/secret policy and read-before-write (no default size cap)", () => {
     const files: ProjectFile[] = [
       { path: "index.html", content: "<h1>Forma</h1><p>Forma</p>" },
       { path: "small.html", content: "<p>small</p>" },
@@ -57,14 +57,18 @@ describe("patch validator and deterministic tool security", () => {
     expect(exact.ok).toBe(true);
     const unread = validatePatch({ files, path: "index.html", search: "<h1>Forma</h1>", replace: "<h1>Acme</h1>", readPaths: new Set() });
     expect(unread).toMatchObject({ ok: false, code: "READ_BEFORE_WRITE_REQUIRED" });
-    const tooLarge = validatePatch({ files, path: "index.html", search: "x".repeat(4097), replace: "y", requireRead: false });
-    expect(tooLarge).toMatchObject({ ok: false, code: "PATCH_TOO_LARGE" });
+    const explicitCap = validatePatch({ files, path: "index.html", search: "x".repeat(1025), replace: "y", maxBytes: 1024, requireRead: false });
+    expect(explicitCap).toMatchObject({ ok: false, code: "PATCH_TOO_LARGE" });
+    const largeContent = "a".repeat(2 * 1024 * 1024 + 128);
+    expect(validateWriteFile({ files, path: "huge.html", content: largeContent }).ok).toBe(true);
+    const big = { path: "big.html", content: `START${"x".repeat(600 * 1024)}END` };
+    expect(validatePatch({ files: [...files, big], path: "big.html", search: `START${"x".repeat(100 * 1024)}`, replace: `START${"y".repeat(100 * 1024)}`, requireRead: false }).ok).toBe(true);
+    expect(validateWriteFile({ files: [...files, big], path: "big.html", content: "<p>new</p>", readPaths: new Set(["big.html"]) }).ok).toBe(true);
+    expect(validateWriteFile({ files: [...files, big], path: "big.html", content: "<p>new</p>", readPaths: new Set(["big.html"]), maxExistingBytes: 512 * 1024 })).toMatchObject({ ok: false, code: "WRITE_FILE_TOO_LARGE" });
     expect(validatePatch({ files, path: "../escape.html", search: "a", replace: "b", requireRead: false })).toMatchObject({ ok: false, code: "PATH_INVALID" });
     expect(validatePatch({ files, path: ".env", search: "SECRET=1", replace: "SECRET=2", requireRead: false })).toMatchObject({ ok: false, code: "PATH_BLOCKED" });
     expect(validateWriteFile({ files, path: "small.html", content: "<p>new</p>", readPaths: new Set() })).toMatchObject({ ok: false, code: "READ_BEFORE_WRITE_REQUIRED" });
     expect(validateWriteFile({ files, path: ".env", content: "x" })).toMatchObject({ ok: false, code: "PATH_BLOCKED" });
-    const big = { path: "big.html", content: "x".repeat(20_000) };
-    expect(validateWriteFile({ files: [...files, big], path: "big.html", content: "<p>new</p>", readPaths: new Set(["big.html"]) })).toMatchObject({ ok: false, code: "WRITE_FILE_TOO_LARGE" });
     expect(applyPatchToFiles(files, "index.html", "<h1>Forma</h1>", "<h1>Acme</h1>").replacements).toBe(1);
   });
 
@@ -379,11 +383,33 @@ describe("heavy-duty Studio agent loop (Phases 45-52)", () => {
       prompt: "Add an API route /api/health with a test",
       files: formaFiles(),
       projectType: "prebuilt-static",
+      allowedBackend: false,
       buildInSandbox: async (next) => ({ ...validateStaticArtifact(next), recovered: false }),
     });
     expect(staticResult.status).toBe("succeeded");
     expect(staticResult.changed).toEqual([]);
     expect(staticResult.summary).toMatch(/static template/i);
+
+    const upgradedResult = await runStudioAgentEdit({
+      orgId: "org-1",
+      projectId: "proj-forma-fullstack",
+      prompt: "Transform this into a full-stack todos app with API route and DB schema",
+      files: formaFiles(),
+      projectType: "prebuilt-static",
+      modelPlanner: async () => ({
+        text: JSON.stringify({
+          summary: "Created API route and DB schema in user workspace.",
+          actions: [
+            { tool: "write_file", args: { path: "app/api/todos/route.ts", content: "export async function GET() { return Response.json({ todos: [] }); }" } },
+            { tool: "write_file", args: { path: "db/schema.sql", content: "CREATE TABLE todos (id INTEGER PRIMARY KEY, title TEXT NOT NULL);" } },
+          ],
+        }),
+      }),
+      buildInSandbox: async (next) => ({ ...validateStaticArtifact(next), recovered: false }),
+    });
+    expect(upgradedResult.status).toBe("succeeded");
+    expect(upgradedResult.files.some((f) => f.path === "app/api/todos/route.ts")).toBe(true);
+    expect(upgradedResult.files.some((f) => f.path === "db/schema.sql")).toBe(true);
   });
 
   it("smoke/test runner reports checks and server-verifier blocks unsafe static markup", async () => {
@@ -498,6 +524,7 @@ describe("heavy-duty Studio agent loop (Phases 45-52)", () => {
       prompt: "Update the headline to Build Fast",
       files: formaFiles(),
       projectType: "prebuilt-static",
+      allowedBackend: false,
       modelPlanner: async (input) => {
         backendCalls += 1;
         if (backendCalls === 1) {
@@ -561,5 +588,31 @@ describe("heavy-duty Studio agent loop (Phases 45-52)", () => {
     });
     expect(exhausted.status).toBe("failed");
     expect(exhausted.summary).not.toContain("Not verified yet.");
+  });
+
+  it("handles greetings and plain-text chat replies cleanly without Not verified yet errors", async () => {
+    const plain = await runStudioAgentEdit({
+      orgId: "org-1",
+      projectId: "proj-greet-plain",
+      prompt: "hiii",
+      files: formaFiles(),
+      maxAttempts: 2,
+      modelPlanner: async () => ({ text: "Hi! Tell me what you want to change in this template." }),
+    });
+    expect(plain.status).toBe("succeeded");
+    expect(plain.changed).toHaveLength(0);
+    expect(plain.summary).toMatch(/Hi! Tell me what you want to change/i);
+
+    const jsonReply = await runStudioAgentEdit({
+      orgId: "org-1",
+      projectId: "proj-greet-json",
+      prompt: "hello",
+      files: formaFiles(),
+      maxAttempts: 2,
+      modelPlanner: async () => ({ text: JSON.stringify({ summary: "Hello! Ready to edit your template.", actions: [] }) }),
+    });
+    expect(jsonReply.status).toBe("succeeded");
+    expect(jsonReply.changed).toHaveLength(0);
+    expect(jsonReply.summary).toMatch(/Ready to edit/i);
   });
 });
