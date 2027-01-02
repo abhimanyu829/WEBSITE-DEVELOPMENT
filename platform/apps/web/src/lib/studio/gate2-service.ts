@@ -10,6 +10,7 @@ import {
 import { env } from "@/lib/env";
 import { assertEditorIdentifier } from "@/features/editor-platform/access";
 import { ensureAgentSeed } from "@/features/agent/bootstrap";
+import { listCustomStudioModels } from "@/features/custom-providers/runtime";
 import {
   assertGate2Enabled,
   assertGate2UsableSecret,
@@ -236,8 +237,24 @@ function toModelPayload(model: AiModelConfigRow): Gate2ModelPayload {
  */
 export async function loadGate2Config(auth: AuthContext): Promise<Gate2RuntimeConfig> {
   const store = getStore();
-  const allowed = await store.availableModelsForPlan(auth.plan);
-  const models = allowed.filter((m) => m.is_enabled).map(toModelPayload);
+  const [allowed, customModels] = await Promise.all([
+    store.availableModelsForPlan(auth.plan),
+    listCustomStudioModels({ orgId: auth.orgId, plan: auth.plan }).catch(() => []),
+  ]);
+  const builtInModels = allowed.filter((m) => m.is_enabled).map(toModelPayload);
+  const seenModelIds = new Set(builtInModels.map((m) => m.modelId));
+  const mergedCustomModels: Gate2ModelPayload[] = customModels
+    .filter((m) => !seenModelIds.has(m.modelId))
+    .map((m) => ({
+      id: m.id,
+      provider: m.provider,
+      modelId: m.modelId,
+      displayName: m.displayName,
+      maxTokensPerRun: m.maxTokens,
+      rateLimitPerMinute: m.rateLimitPerMinute,
+      isDefault: Boolean(m.isDefault),
+    }));
+  const models = [...builtInModels, ...mergedCustomModels];
   const defaultModel = models.find((m) => m.isDefault)?.modelId ?? models[0]?.modelId ?? null;
   const now = Date.now();
   const cacheTtlSeconds = 60;
