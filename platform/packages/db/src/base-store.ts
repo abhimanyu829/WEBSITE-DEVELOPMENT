@@ -808,18 +808,68 @@ export abstract class BaseStore extends BasePrimitives {
         (!input.userId || !p.created_by || p.created_by === input.userId),
     );
     if (existingForTemplate) {
+      const existingFiles = await this.getProjectFiles(existingForTemplate.id);
+      const hasOnlyPlaceholder =
+        existingFiles.length === 0 || (existingFiles.length === 1 && existingFiles[0]?.path === "site.json");
+      if (hasOnlyPlaceholder) {
+        const snapshotInfo = await this.ensureLatestTemplateSnapshot(template.id);
+        const liveTemplateFiles = (await this.getTemplateFiles(template.id)).map((file) => ({ path: file.path, content: file.content }));
+        const mergedMap = new Map<string, { path: string; content: string }>();
+        for (const file of snapshotInfo?.snapshot.files ?? []) {
+          mergedMap.set(file.path, { path: file.path, content: file.content });
+        }
+        for (const file of liveTemplateFiles) {
+          if (!mergedMap.has(file.path)) mergedMap.set(file.path, file);
+        }
+        const backfillFiles = Array.from(mergedMap.values());
+        if (backfillFiles.length > 0) {
+          const existingPaths = new Set(existingFiles.map((file) => file.path));
+          const now = nowIso();
+          await Promise.all(
+            backfillFiles
+              .filter((file) => !existingPaths.has(file.path))
+              .map(async (file) => {
+                const saved = await this.insert<ProjectFileRow>("project_files", {
+                  project_id: existingForTemplate.id,
+                  path: file.path,
+                  content: file.content,
+                  binary_key: null,
+                  version: 1,
+                  updated_by: input.userId,
+                  updated_at: now,
+                } as AnyRow);
+                await this.insert<ProjectFileVersionRow>("project_file_versions", {
+                  project_id: existingForTemplate.id,
+                  project_file_id: saved.id,
+                  path: saved.path,
+                  content: saved.content,
+                  version: 1,
+                  created_by_ai: false,
+                  prompt_message_id: null,
+                  created_by: input.userId,
+                } as AnyRow);
+              }),
+          );
+        }
+      }
       await this.syncProjectUsage(input.orgId);
       return existingForTemplate;
     }
     await this.checkEntitlement(input.orgId, "project_limit", 1);
     const slug = uniqueSlug(input.name || `${template.title} Remix`, new Set(existing.map((p) => p.slug)));
-    // Clone from the immutable template snapshot, never from mutable template rows.
+    // Clone from the immutable template snapshot and supplement any paths
+    // present in template_files that are missing from an older snapshot so the
+    // user always receives the complete template source tree.
     const snapshotInfo = await this.ensureLatestTemplateSnapshot(template.id);
-    const frozenFiles: Array<{ path: string; content: string }> =
-      snapshotInfo && snapshotInfo.snapshot.files.length > 0
-        ? snapshotInfo.snapshot.files.map((file) => ({ path: file.path, content: file.content }))
-        : (await this.getTemplateFiles(template.id))
-            .map((file) => ({ path: file.path, content: file.content }));
+    const liveTemplateFiles = (await this.getTemplateFiles(template.id)).map((file) => ({ path: file.path, content: file.content }));
+    const mergedSource = new Map<string, { path: string; content: string }>();
+    for (const file of snapshotInfo?.snapshot.files ?? []) {
+      mergedSource.set(file.path, { path: file.path, content: file.content });
+    }
+    for (const file of liveTemplateFiles) {
+      if (!mergedSource.has(file.path)) mergedSource.set(file.path, file);
+    }
+    const frozenFiles = Array.from(mergedSource.values());
     const sourceFiles = frozenFiles.length > 0 ? frozenFiles : [{ path: "index.html", content: template.prompt_text }];
     const project = await this.insert<ProjectRow>("projects", {
       org_id: input.orgId,

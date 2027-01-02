@@ -3,6 +3,8 @@ import { getStore } from "@getlayers/db";
 import { AppError, validateProjectPath, type AiOperation } from "@getlayers/shared";
 import { handleGate2Internal } from "@/lib/studio/gate2-internal";
 import {
+  GATE2_MAX_FILE_BYTES,
+  GATE2_MAX_SYNC_FILES,
   isGate2SensitivePath,
   validateGate2SyncFiles,
 } from "@/lib/studio/gate2-handoff";
@@ -16,7 +18,7 @@ export const dynamic = "force-dynamic";
 
 const fileSchema = z.object({
   path: z.string().min(1).max(240),
-  content: z.string().max(1_500_000),
+  content: z.string().max(GATE2_MAX_FILE_BYTES),
 });
 
 const schema = z.object({
@@ -24,8 +26,8 @@ const schema = z.object({
   orgId: z.string().trim().min(1).max(160),
   projectId: z.string().trim().min(1).max(160),
   threadId: z.string().trim().min(1).max(160),
-  files: z.array(fileSchema).max(500).default([]),
-  deletions: z.array(z.string().min(1).max(240)).max(500).default([]),
+  files: z.array(fileSchema).max(GATE2_MAX_SYNC_FILES).default([]),
+  deletions: z.array(z.string().min(1).max(240)).max(GATE2_MAX_SYNC_FILES).default([]),
 });
 
 export async function POST(request: Request): Promise<Response> {

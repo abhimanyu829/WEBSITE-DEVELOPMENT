@@ -13,8 +13,8 @@ export const GATE2_ISSUER = "abhibhi-web";
 export const GATE2_HANDOFF_TTL_SECONDS = 60;
 export const GATE2_MAX_CLOCK_SKEW_SECONDS = 300;
 export const GATE2_MAX_HANDOFF_TOKEN_LENGTH = 4096;
-export const GATE2_MAX_SYNC_FILES = 500;
-export const GATE2_MAX_FILE_BYTES = 1_500_000;
+export const GATE2_MAX_SYNC_FILES = 2000;
+export const GATE2_MAX_FILE_BYTES = 10_000_000;
 
 const MIN_SECRET_BYTES = 32;
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Cpu, KeyRound, Loader2, Pencil, Plus, Power, Star, Trash2, TriangleAlert, X } from "lucide-react";
 import { MODEL_PROVIDERS, PLAN_IDS, type AiModelConfigRow, type ModelProvider, type PlanId } from "@getlayers/shared";
@@ -8,6 +9,19 @@ import { MODEL_PROVIDERS, PLAN_IDS, type AiModelConfigRow, type ModelProvider, t
 interface ProviderStatus {
   configured: boolean;
   envKey: string;
+}
+
+export interface CustomProviderSummary {
+  providerKey: string;
+  displayName: string;
+  providerType: string;
+  baseUrl: string;
+  isEnabled: boolean;
+  envConfigured: boolean;
+  healthStatus: string;
+  defaultModelId: string | null;
+  modelsCount: number;
+  modelsSample: string[];
 }
 
 const ALL_TOOLS = ["create_file", "update_file", "delete_file", "replace_in_file"];
@@ -52,7 +66,15 @@ const EMPTY: FormState = {
   is_default: false,
 };
 
-export function AdminModels({ models, providerStatus }: { models: AiModelConfigRow[]; providerStatus: Record<string, ProviderStatus> }) {
+export function AdminModels({
+  models,
+  providerStatus,
+  customProviders = [],
+}: {
+  models: AiModelConfigRow[];
+  providerStatus: Record<string, ProviderStatus>;
+  customProviders?: CustomProviderSummary[];
+}) {
   const router = useRouter();
   const [items, setItems] = useState(models);
   const [modal, setModal] = useState<"create" | "edit" | null>(null);
@@ -313,6 +335,82 @@ export function AdminModels({ models, providerStatus }: { models: AiModelConfigR
                 </tr>
               );
             })}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="glass-card" style={{ marginTop: 22, marginBottom: 14, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+        <div>
+          <h3 style={{ marginBottom: 4 }}>Custom provider models</h3>
+          <p>Models synced from admin-managed OpenAI-compatible providers (such as unorouter, Groq, DeepSeek, Together AI, Ollama or vLLM). These are served directly to Studio and Pro Editor when allowed by plan policy.</p>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <Link href="/admin/models/providers" className="btn btn-ghost btn-sm">Manage providers</Link>
+          <Link href="/admin/models/providers/new" className="btn btn-primary btn-sm"><Plus size={15} /> Add provider</Link>
+        </div>
+      </div>
+
+      <div className="table-wrap">
+        <table className="data-table" style={{ minWidth: 980 }}>
+          <thead>
+            <tr>
+              <th>Provider</th>
+              <th>API key</th>
+              <th>Models</th>
+              <th>Default model</th>
+              <th>Health</th>
+              <th>Status</th>
+              <th style={{ textAlign: "right" }}>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {customProviders.map((provider) => (
+              <tr key={provider.providerKey}>
+                <td>
+                  <div className="cell-main">{provider.displayName}</div>
+                  <div className="cell-sub mono">{provider.providerKey} · {provider.providerType}</div>
+                  {provider.baseUrl && <div className="faint mono" style={{ fontSize: 11, marginTop: 4 }}>{provider.baseUrl}</div>}
+                </td>
+                <td>
+                  {provider.envConfigured ? (
+                    <span className="badge success"><KeyRound size={11} /> Key ready</span>
+                  ) : (
+                    <span className="badge danger"><KeyRound size={11} /> Key missing</span>
+                  )}
+                </td>
+                <td>
+                  <div className="cell-main">{provider.modelsCount.toLocaleString("en-IN")} {provider.modelsCount === 1 ? "model" : "models"}</div>
+                  {provider.modelsSample.length > 0 && (
+                    <div className="faint mono" style={{ fontSize: 11, marginTop: 4 }}>
+                      {provider.modelsSample.slice(0, 3).join(", ")}
+                      {provider.modelsCount > 3 ? ` +${provider.modelsCount - 3} more` : ""}
+                    </div>
+                  )}
+                </td>
+                <td className="mono" style={{ fontSize: 12 }}>{provider.defaultModelId ?? "—"}</td>
+                <td>
+                  <span className={`badge ${provider.healthStatus === "healthy" ? "success" : provider.healthStatus === "degraded" ? "warn" : provider.healthStatus === "down" ? "danger" : ""}`}>
+                    {provider.healthStatus}
+                  </span>
+                </td>
+                <td>
+                  <span className={`badge ${provider.isEnabled ? "success" : "warn"}`}>
+                    {provider.isEnabled ? "Enabled" : "Disabled"}
+                  </span>
+                </td>
+                <td>
+                  <div className="cell-actions" style={{ justifyContent: "flex-end" }}>
+                    <Link href={`/admin/models/providers/${encodeURIComponent(provider.providerKey)}/models`} className="btn btn-ghost btn-sm">Models</Link>
+                    <Link href={`/admin/models/providers/${encodeURIComponent(provider.providerKey)}`} className="btn btn-ghost btn-sm"><Pencil size={13} /> Edit</Link>
+                  </div>
+                </td>
+              </tr>
+            ))}
+            {customProviders.length === 0 && (
+              <tr>
+                <td colSpan={7} className="muted">No custom providers configured yet. Add an OpenAI-compatible provider to surface its models here.</td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
