@@ -62,9 +62,11 @@ const nextConfig: NextConfig = {
               const isProd = process.env.NODE_ENV === "production";
               const clerkCustom = " https://clerk.abhibhideveloper.tech https://accounts.abhibhideveloper.tech";
               const clerkCaptcha = " https://challenges.cloudflare.com";
+              const cfBeaconScript = " https://static.cloudflareinsights.com";
+              const cfBeaconConnect = " https://cloudflareinsights.com";
               const clerkDev = isProd ? "" : " https://*.clerk.accounts.dev";
               const unsafeEval = isProd ? "" : " 'unsafe-eval'";
-              return `default-src 'self'; script-src 'self' 'unsafe-inline'${unsafeEval}${clerkCustom}${clerkCaptcha}${clerkDev} https://*.clerk.com https://checkout.razorpay.com; connect-src 'self'${clerkCustom}${clerkCaptcha}${clerkDev} https://*.clerk.com https://api.clerk.com https://*.ingest.de.sentry.io https://api.razorpay.com https://lumberjack.razorpay.com https://*.supabase.co wss://*.supabase.co; frame-src 'self'${clerkCustom}${clerkCaptcha}${clerkDev} https://*.clerk.com https://checkout.razorpay.com https://api.razorpay.com; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self' blob:; worker-src 'self' blob:; form-action 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'`;
+              return `default-src 'self'; script-src 'self' 'unsafe-inline'${unsafeEval}${clerkCustom}${clerkCaptcha}${cfBeaconScript}${clerkDev} https://*.clerk.com https://checkout.razorpay.com; connect-src 'self'${clerkCustom}${clerkCaptcha}${cfBeaconConnect}${clerkDev} https://*.clerk.com https://api.clerk.com https://*.ingest.de.sentry.io https://api.razorpay.com https://lumberjack.razorpay.com https://*.supabase.co wss://*.supabase.co; frame-src 'self'${clerkCustom}${clerkCaptcha}${clerkDev} https://*.clerk.com https://checkout.razorpay.com https://api.razorpay.com; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self' blob:; worker-src 'self' blob:; form-action 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'`;
             })(),
           },
         ],
