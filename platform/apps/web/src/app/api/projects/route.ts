@@ -4,6 +4,7 @@ import { requireAuthContext } from "@/lib/auth";
 import { handleApiError, jsonOk, readJson } from "@/lib/http";
 import { logEvent, requestContext } from "@/lib/logger";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import { deduplicateTemplateProjects } from "@/lib/projects/dedupe";
 import { indexProjectCode, provisionProjectWorkspace } from "@/features/studio/workspace-service";
 
 export const dynamic = "force-dynamic";
@@ -15,8 +16,9 @@ export async function GET() {
     const store = getStore();
     const [projects, templates] = await Promise.all([store.listProjects(auth.orgId, true), store.listTemplates()]);
     const templateMap = new Map(templates.map((t) => [t.id, t]));
+    const uniqueProjects = deduplicateTemplateProjects(projects);
     return jsonOk({
-      projects: projects.map((p) => ({
+      projects: uniqueProjects.map((p) => ({
         ...p,
         template_title: p.template_id ? templateMap.get(p.template_id)?.title ?? null : null,
         template_thumbnail: p.template_id ? templateMap.get(p.template_id)?.thumbnail_url ?? null : null,

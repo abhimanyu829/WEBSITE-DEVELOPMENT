@@ -20,8 +20,21 @@ import {
 
 export const dynamic = "force-dynamic";
 
+const SETTINGS_SECTIONS = [
+  "models",
+  "users",
+  "account",
+  "appearance",
+  "channels",
+  "memory",
+  "subagents",
+  "notification",
+  "about",
+] as const;
+
 const schema = z.object({
   projectId: z.string().trim().min(1).max(160),
+  settingsSection: z.enum(SETTINGS_SECTIONS).optional(),
 });
 
 export async function POST(request: Request): Promise<Response> {
@@ -77,7 +90,11 @@ export async function POST(request: Request): Promise<Response> {
       metadata: { plan: auth.plan },
     });
 
-    const editorUrl = `${env.gate2EditorUrl}${GATE2_HANDOFF_PATH}?t=${encodeURIComponent(token)}`;
+    const settingsParam =
+      input.settingsSection && auth.isPlatformAdmin
+        ? `&settings=${encodeURIComponent(input.settingsSection)}`
+        : "";
+    const editorUrl = `${env.gate2EditorUrl}${GATE2_HANDOFF_PATH}?t=${encodeURIComponent(token)}${settingsParam}`;
     const headers = new Headers(securityHeaders({ "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", Pragma: "no-cache" }));
     headers.set("x-request-id", request.headers.get("x-request-id") ?? randomUUID());
     return Response.json(

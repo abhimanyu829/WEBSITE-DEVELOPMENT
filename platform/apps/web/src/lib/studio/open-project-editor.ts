@@ -2,12 +2,24 @@ export const GATE2_LAUNCH_ENDPOINT = "/api/studio/gate2/launch";
 
 export type OpenProjectResult = "gate2" | "fallback";
 
+export type EditorSettingsSection =
+  | "models"
+  | "users"
+  | "account"
+  | "appearance"
+  | "channels"
+  | "memory"
+  | "subagents"
+  | "notification"
+  | "about";
+
 export async function openProjectWithGate2Fallback(
   projectId: string,
   fallbackNavigate: (path: string) => void,
   options?: {
     fetchImpl?: typeof fetch;
     redirectImpl?: (url: string) => void;
+    settingsSection?: EditorSettingsSection;
   },
 ): Promise<OpenProjectResult> {
   const fetchImpl = options?.fetchImpl ?? fetch;
@@ -17,7 +29,10 @@ export async function openProjectWithGate2Fallback(
     const response = await fetchImpl(GATE2_LAUNCH_ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ projectId }),
+      body: JSON.stringify({
+        projectId,
+        ...(options?.settingsSection ? { settingsSection: options.settingsSection } : {}),
+      }),
     });
     if (response.ok) {
       const json = (await response.json().catch(() => null)) as {

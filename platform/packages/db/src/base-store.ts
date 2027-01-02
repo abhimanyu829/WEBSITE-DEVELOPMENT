@@ -466,7 +466,17 @@ export abstract class BaseStore extends BasePrimitives {
 
   async countActiveProjects(orgId: string): Promise<number> {
     const projects = await this.select("projects", { org_id: orgId });
-    return projects.filter((p) => p.status !== "archived" && !p.archived_at).length;
+    const active = projects.filter((p) => p.status !== "archived" && !p.archived_at);
+    const seenTemplates = new Set<string>();
+    let count = 0;
+    for (const p of active) {
+      if (typeof p.template_id === "string" && p.template_id.length > 0) {
+        if (seenTemplates.has(p.template_id)) continue;
+        seenTemplates.add(p.template_id);
+      }
+      count += 1;
+    }
+    return count;
   }
 
   async listPlanOverrides(orgId: string): Promise<PlanOverrideRow[]> {
@@ -789,8 +799,19 @@ export abstract class BaseStore extends BasePrimitives {
         { feature: "tier", requiredPlan: template.tier, plan: org.plan },
       );
     }
-    await this.checkEntitlement(input.orgId, "project_limit", 1);
     const existing = await this.list<ProjectRow>("projects", { org_id: input.orgId });
+    const existingForTemplate = existing.find(
+      (p) =>
+        p.template_id === template.id &&
+        p.status !== "archived" &&
+        !p.archived_at &&
+        (!input.userId || !p.created_by || p.created_by === input.userId),
+    );
+    if (existingForTemplate) {
+      await this.syncProjectUsage(input.orgId);
+      return existingForTemplate;
+    }
+    await this.checkEntitlement(input.orgId, "project_limit", 1);
     const slug = uniqueSlug(input.name || `${template.title} Remix`, new Set(existing.map((p) => p.slug)));
     // Clone from the immutable template snapshot, never from mutable template rows.
     const snapshotInfo = await this.ensureLatestTemplateSnapshot(template.id);

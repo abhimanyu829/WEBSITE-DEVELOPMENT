@@ -6,6 +6,7 @@ import { getStore } from "@getlayers/db";
 import { formatRelativeTime } from "@getlayers/ui";
 import { FEATURE_LABELS, getPlan, isAppError, type AuditLogRow, type FeatureKey, type ProjectRow, type TemplateRow } from "@getlayers/shared";
 import { getAuthContext } from "@/lib/auth";
+import { deduplicateTemplateProjects } from "@/lib/projects/dedupe";
 import { PlatformAdminOnly } from "@/components/platform-admin-only";
 import { OpenProjectStudioButton } from "@/components/studio/OpenProjectStudioButton";
 
@@ -51,7 +52,8 @@ export default async function DashboardPage() {
     store.listMcpApiKeys(auth.orgId),
   ]);
   const templateMap = new Map<string, TemplateRow>(templates.map((t) => [t.id, t]));
-  const activeProjects = projects.filter((p) => p.status !== "archived");
+  const visibleProjects = deduplicateTemplateProjects(projects);
+  const activeProjects = visibleProjects.filter((p) => p.status !== "archived" && !p.archived_at);
   const plan = getPlan(org.plan);
   const featuredTemplate = templates.find((t) => t.is_published && t.tier === "free") ?? templates[0];
   const usedEdits = entitlements.find((e) => e.feature === "ai_edits");
@@ -99,11 +101,11 @@ export default async function DashboardPage() {
           <div className="usage-card-head">
             <span>Active projects</span>
             <b>
-              {usedProjects?.used_value ?? activeProjects.length} <small>/ {usedProjects?.limit_value ?? plan.limits.project_limit}</small>
+              {activeProjects.length} <small>/ {usedProjects?.limit_value ?? plan.limits.project_limit}</small>
             </b>
           </div>
-          <div className={`meter ${meterFor("project_limit", usedProjects?.used_value ?? 0, usedProjects?.limit_value ?? 1) > 85 ? "warn" : ""}`}>
-            <i style={{ width: `${meterFor("project_limit", usedProjects?.used_value ?? 0, usedProjects?.limit_value ?? 1)}%` }} />
+          <div className={`meter ${meterFor("project_limit", activeProjects.length, usedProjects?.limit_value ?? 1) > 85 ? "warn" : ""}`}>
+            <i style={{ width: `${meterFor("project_limit", activeProjects.length, usedProjects?.limit_value ?? 1)}%` }} />
           </div>
           <div className="usage-foot">{plan.name} plan · archive a project to free a slot</div>
         </div>
@@ -143,7 +145,7 @@ export default async function DashboardPage() {
         </Link>
       </div>
 
-      {projects.length === 0 ? (
+      {visibleProjects.length === 0 ? (
         <div className="empty-state" style={{ marginBottom: 10 }}>
           <h3>No projects yet.</h3>
           <p>Pick a template from the library and the Studio will create your first project automatically.</p>
@@ -153,7 +155,7 @@ export default async function DashboardPage() {
         </div>
       ) : (
         <div className="project-grid">
-          {projects.map((project: ProjectRow) => {
+          {visibleProjects.map((project: ProjectRow) => {
             const template = project.template_id ? templateMap.get(project.template_id) : undefined;
             const cover = template?.thumbnail_url || "/templates/kova.webp";
             const archived = project.status === "archived" || Boolean(project.archived_at);
@@ -267,7 +269,13 @@ export default async function DashboardPage() {
                   {boolean ? (item.limit_value > 0 ? <Check size={14} style={{ color: "var(--success)" }} /> : <span className="faint">—</span>) : <FileText size={13} style={{ color: "var(--faint)" }} />}
                   {label}
                 </span>
-                <strong style={{ fontSize: 13, fontWeight: 500 }}>{boolean ? (item.limit_value > 0 ? "Included" : "Locked") : `${item.used_value} / ${item.limit_value}`}</strong>
+                <strong style={{ fontSize: 13, fontWeight: 500 }}>
+                  {boolean
+                    ? item.limit_value > 0
+                      ? "Included"
+                      : "Locked"
+                    : `${item.feature === "project_limit" ? activeProjects.length : item.used_value} / ${item.limit_value}`}
+                </strong>
               </div>
             );
           })}
