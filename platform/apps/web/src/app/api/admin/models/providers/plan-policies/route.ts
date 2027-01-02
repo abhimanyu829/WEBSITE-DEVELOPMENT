@@ -5,6 +5,7 @@ import { handleApiError, jsonOk, readJson } from "@/lib/http";
 import { requireSecurityPermission } from "@/features/security/guard";
 import { listCustomProvidersAdmin, updateCustomProviderPlanPolicies } from "@/features/custom-providers/admin";
 import { listPlanPolicies } from "@getlayers/custom-model-providers";
+import { notifyGate2ConfigInvalidate } from "@/lib/studio/gate2-service";
 
 export const dynamic = "force-dynamic";
 
@@ -56,6 +57,7 @@ export async function POST(request: Request) {
       policies: input.policies,
       reason: input.reason,
     });
+    notifyGate2ConfigInvalidate("custom_provider.plan_policies.updated");
     return jsonOk(result);
   } catch (error) {
     return handleApiError(error);

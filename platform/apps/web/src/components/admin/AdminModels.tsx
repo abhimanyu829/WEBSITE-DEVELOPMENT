@@ -345,6 +345,7 @@ export function AdminModels({
           <p>Models synced from admin-managed OpenAI-compatible providers (such as unorouter, Groq, DeepSeek, Together AI, Ollama or vLLM). These are served directly to Studio and Pro Editor when allowed by plan policy.</p>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <Link href="/admin/models/providers/plan-policies" className="btn btn-ghost btn-sm">Plan policies (Free / Pro)</Link>
           <Link href="/admin/models/providers" className="btn btn-ghost btn-sm">Manage providers</Link>
           <Link href="/admin/models/providers/new" className="btn btn-primary btn-sm"><Plus size={15} /> Add provider</Link>
         </div>
@@ -401,6 +402,7 @@ export function AdminModels({
                 <td>
                   <div className="cell-actions" style={{ justifyContent: "flex-end" }}>
                     <Link href={`/admin/models/providers/${encodeURIComponent(provider.providerKey)}/models`} className="btn btn-ghost btn-sm">Models</Link>
+                    <Link href="/admin/models/providers/plan-policies" className="btn btn-ghost btn-sm">Plans</Link>
                     <Link href={`/admin/models/providers/${encodeURIComponent(provider.providerKey)}`} className="btn btn-ghost btn-sm"><Pencil size={13} /> Edit</Link>
                   </div>
                 </td>

@@ -11,6 +11,8 @@ import { env } from "@/lib/env";
 import { assertEditorIdentifier } from "@/features/editor-platform/access";
 import { ensureAgentSeed } from "@/features/agent/bootstrap";
 import { listCustomStudioModels } from "@/features/custom-providers/runtime";
+import { decryptProviderApiKey, decryptProviderHeaders } from "@/features/custom-providers/vault";
+import { readEnv } from "@getlayers/shared/env";
 import {
   assertGate2Enabled,
   assertGate2UsableSecret,
@@ -186,6 +188,14 @@ export async function assertGate2Eligible(auth: AuthContext): Promise<void> {
   }
 }
 
+export interface Gate2ModelRuntime {
+  use: string;
+  model: string;
+  baseUrl?: string | null;
+  apiKey?: string | null;
+  customHeaders?: Record<string, string>;
+}
+
 export interface Gate2ModelPayload {
   id: string;
   provider: string;
@@ -194,6 +204,8 @@ export interface Gate2ModelPayload {
   maxTokensPerRun: number;
   rateLimitPerMinute: number;
   isDefault: boolean;
+  /** S2S-only runtime credentials for Gate 2 gateway execution. Never exposed to clients. */
+  runtime?: Gate2ModelRuntime;
 }
 
 export interface Gate2RuntimeConfig {
@@ -218,7 +230,30 @@ export interface Gate2RuntimeConfig {
   };
 }
 
+function resolveBuiltInRuntime(model: AiModelConfigRow): Gate2ModelRuntime | undefined {
+  if (model.provider === "openai") {
+    const apiKey = readEnv("OPENAI_API_KEY")?.trim() || null;
+    return apiKey ? { use: "langchain_openai:ChatOpenAI", model: model.model_id, apiKey } : undefined;
+  }
+  if (model.provider === "anthropic") {
+    const apiKey = readEnv("ANTHROPIC_API_KEY")?.trim() || null;
+    return apiKey ? { use: "langchain_anthropic:ChatAnthropic", model: model.model_id, apiKey } : undefined;
+  }
+  if (model.provider === "google") {
+    const apiKey = (readEnv("GOOGLE_API_KEY") || readEnv("GEMINI_API_KEY"))?.trim() || null;
+    return apiKey ? { use: "langchain_google_genai:ChatGoogleGenerativeAI", model: model.model_id, apiKey } : undefined;
+  }
+  if (model.provider === "openrouter") {
+    const apiKey = readEnv("OPENROUTER_API_KEY")?.trim() || null;
+    return apiKey
+      ? { use: "langchain_openai:ChatOpenAI", model: model.model_id, baseUrl: "https://openrouter.ai/api/v1", apiKey }
+      : undefined;
+  }
+  return undefined;
+}
+
 function toModelPayload(model: AiModelConfigRow): Gate2ModelPayload {
+  const runtime = resolveBuiltInRuntime(model);
   return {
     id: model.id,
     provider: model.provider,
@@ -227,6 +262,7 @@ function toModelPayload(model: AiModelConfigRow): Gate2ModelPayload {
     maxTokensPerRun: model.max_tokens_per_run,
     rateLimitPerMinute: model.rate_limit_per_minute,
     isDefault: Boolean(model.is_default),
+    ...(runtime ? { runtime } : {}),
   };
 }
 
@@ -237,23 +273,49 @@ function toModelPayload(model: AiModelConfigRow): Gate2ModelPayload {
  */
 export async function loadGate2Config(auth: AuthContext): Promise<Gate2RuntimeConfig> {
   const store = getStore();
-  const [allowed, customModels] = await Promise.all([
+  const [allowed, customModels, customProviderRows] = await Promise.all([
     store.availableModelsForPlan(auth.plan),
     listCustomStudioModels({ orgId: auth.orgId, plan: auth.plan }).catch(() => []),
+    store.list<Record<string, unknown>>("custom_model_providers", { is_enabled: true }, { limit: 200 }).catch(() => []),
   ]);
+  const providerRuntimeByKey = new Map<string, { baseUrl: string | null; apiKey: string | null; customHeaders: Record<string, string> }>();
+  for (const row of customProviderRows) {
+    const key = String(row.provider_key ?? "").trim();
+    if (!key) continue;
+    const rawBaseUrl = typeof row.base_url === "string" ? row.base_url.trim() : "";
+    const baseUrl = rawBaseUrl ? rawBaseUrl.replace(/\/+$/, "") : null;
+    const envVar = typeof row.api_key_env_var === "string" ? row.api_key_env_var.trim() : "";
+    const apiKey = decryptProviderApiKey(row.encrypted_api_key, key) || (envVar ? readEnv(envVar)?.trim() || null : null);
+    const customHeaders = decryptProviderHeaders(row.encrypted_headers, key);
+    providerRuntimeByKey.set(key, { baseUrl, apiKey, customHeaders });
+  }
   const builtInModels = allowed.filter((m) => m.is_enabled).map(toModelPayload);
   const seenModelIds = new Set(builtInModels.map((m) => m.modelId));
   const mergedCustomModels: Gate2ModelPayload[] = customModels
     .filter((m) => !seenModelIds.has(m.modelId))
-    .map((m) => ({
-      id: m.id,
-      provider: m.provider,
-      modelId: m.modelId,
-      displayName: m.displayName,
-      maxTokensPerRun: m.maxTokens,
-      rateLimitPerMinute: m.rateLimitPerMinute,
-      isDefault: Boolean(m.isDefault),
-    }));
+    .map((m) => {
+      const creds = providerRuntimeByKey.get(m.provider);
+      const runtime: Gate2ModelRuntime | undefined =
+        creds && (creds.apiKey || Object.keys(creds.customHeaders).length > 0)
+          ? {
+              use: "langchain_openai:ChatOpenAI",
+              model: m.modelId,
+              baseUrl: creds.baseUrl,
+              apiKey: creds.apiKey,
+              ...(Object.keys(creds.customHeaders).length > 0 ? { customHeaders: creds.customHeaders } : {}),
+            }
+          : undefined;
+      return {
+        id: m.id,
+        provider: m.provider,
+        modelId: m.modelId,
+        displayName: m.displayName,
+        maxTokensPerRun: m.maxTokens,
+        rateLimitPerMinute: m.rateLimitPerMinute,
+        isDefault: Boolean(m.isDefault),
+        ...(runtime ? { runtime } : {}),
+      };
+    });
   const models = [...builtInModels, ...mergedCustomModels];
   const defaultModel = models.find((m) => m.isDefault)?.modelId ?? models[0]?.modelId ?? null;
   const now = Date.now();
