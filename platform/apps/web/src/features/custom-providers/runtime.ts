@@ -5,6 +5,7 @@ import { buildMessages, type ChatTurn } from "@getlayers/ai";
 import {
   ProviderError,
   checkCustomProviderPlanPolicy,
+  findPlanPolicy,
   isConfigured,
   parseCustomModelIdentifier,
   recordCustomProviderUsage,
@@ -73,16 +74,20 @@ export async function listCustomStudioModels(input: {
     const configuredModels = Array.isArray(row.models_available) ? (row.models_available as unknown[]).map(String) : [];
     const defaultModel = typeof row.default_model_id === "string" && row.default_model_id ? row.default_model_id : null;
     const models = Array.from(new Set([...(defaultModel ? [defaultModel] : []), ...configuredModels])).filter(Boolean);
+    const policies = await listPlanPolicies(providerKey, store);
+    const policy = findPlanPolicy(policies, plan);
+    if (!policy || policy.is_allowed !== true) continue;
+    const allowedModels = Array.isArray(policy.allowed_model_ids) ? policy.allowed_model_ids.map(String) : [];
+    const allowedModelSet = allowedModels.length > 0 ? new Set(allowedModels) : null;
     for (const modelId of models) {
-      const policy = await checkCustomProviderPlanPolicy({ providerKey, plan, modelId, store });
-      if (!policy.allowed) continue;
+      if (allowedModelSet && !allowedModelSet.has(modelId)) continue;
       out.push({
         id: `${providerKey}/${modelId}`,
         displayName: `${displayName} · ${modelId}`,
         provider: providerKey,
         modelId,
         description: `Custom provider ${displayName} (${providerKey})`,
-        maxTokens: policy.policy?.max_tokens_per_request ?? 12000,
+        maxTokens: policy.max_tokens_per_request ?? 12000,
         rateLimitPerMinute: 30,
         isDefault: false,
         inputPricePerMtok: 0,
